@@ -96,6 +96,10 @@ CFLAGS += -DUSING_LOGGING_DIRECTIVE=1
 # FPS Indicator (for debugging)
 #CFLAGS += -DUSING_FPS_INDICATOR_DIRECTIVE=1
 
+# Live logging: live_logging.log (startup, frame-time and wallpaper lines; config.ini live_logging=1).
+# Test builds only: leave commented for release builds.
+#CFLAGS += -DUSING_LIVE_LOGGING_DIRECTIVE=1
+
 # Targeted speed optimizations
 #CFLAGS += -DTESLA_TARGETED_SPEED
 

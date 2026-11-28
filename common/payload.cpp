@@ -31,14 +31,11 @@ namespace Payload {
     namespace {
 
         void RebootToPayload() {
-            /* Try reboot with safe ams bpc api. */
+            /* Try reboot with safe ams bpc api: the payload runs on the next reboot, which the
+               caller requests once its SD card is unmounted. */
             Result rc = amsBpcInitialize();
             if (R_SUCCEEDED(rc)) {
                 rc = amsBpcSetRebootPayload(g_reboot_payload, IRAM_PAYLOAD_MAX_SIZE);
-                if (R_SUCCEEDED(rc)) {
-                    Payload::StageUsbPdTeardown();
-                    spsmShutdown(true);
-                }
                 amsBpcExit();
             }
             
@@ -72,7 +69,7 @@ namespace Payload {
                 // Only add if not already in the list
                 if (!found) {
                     // Index is based on the combined list size + 1 (matching original behavior)
-                    newConfigs.emplace_back(sectionName, existingConfigs.size() + newConfigs.size() + 1);
+                    newConfigs.emplace_back(sectionName, existingConfigs.size() + newConfigs.size() + 1, iniPath);
                 }
             }
             
@@ -118,12 +115,13 @@ namespace Payload {
 
             /* Read payload to buffer. */
             auto const ret = fread(g_reboot_payload, 1, sizeof(g_reboot_payload), file);
+            bool const readError = ferror(file);
 
             /* Close file. */
             fclose(file);
 
-            /* Verify payload loaded successfully. */
-            if (ret == 0)
+            /* Verify payload loaded successfully (a read error part way leaves it cut short). */
+            if (ret == 0 || readError)
                 return false;
 
             /* Check if payload has hekate magic. */
@@ -281,6 +279,10 @@ namespace Payload {
                 storage->autoboot_list = autoboot_list;
             });
         } else {
+            /* The reboot reason has 4 bits for the entry: 16 and up can't be reached. */
+            if (config.index > 0xf)
+                return false;
+
             Max77620Rtc::rtc_reboot_reason_t rr {.dec = {
                 .reason = Max77620Rtc::REBOOT_REASON_SELF,
                 .autoboot_idx = static_cast<u16>(config.index & 0xf),

@@ -48,6 +48,8 @@ namespace Max77620Rtc {
         };
     } rtc_reboot_reason_t;
     
+    // Sets the reboot reason hekate reads on the next boot; the caller then reboots.
+    // False if it couldn't be set (or didn't read back right).
     bool Reboot(rtc_reboot_reason_t const* rr);
 
 }

@@ -76,6 +76,7 @@ namespace Payload {
     struct HekateConfig {
         std::string const name;
         std::size_t const index;
+        std::string const file;  // the ini it is in (bootloader/ini/: the file name only)
     };
 
     struct PayloadConfig {

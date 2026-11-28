@@ -135,39 +135,64 @@ namespace Max77620Rtc {
             return ret;
         }
 
+        // Writes the reboot reason into both alarms, with its magic (as hekate's setter does)
+        bool set_reboot_reason(I2cSession &session, rtc_reboot_reason_t const* rr) {
+            bool const ret =
+                max77620_rtc_stop_alarm(session) &&
+
+                // Set reboot reason.
+                i2c_send_byte(session, MAX77620_ALARM1_YEAR_REG, rr->enc.val1) &&
+                i2c_send_byte(session, MAX77620_ALARM2_YEAR_REG, rr->enc.val2) &&
+
+                // Set reboot reason magic.
+                i2c_send_byte(session, MAX77620_ALARM1_WEEKDAY_REG, RTC_REBOOT_REASON_MAGIC) &&
+                i2c_send_byte(session, MAX77620_ALARM2_WEEKDAY_REG, RTC_REBOOT_REASON_MAGIC) &&
+
+                // Update RTC clock from RTC regs.
+                i2c_send_byte(session, MAX77620_RTC_UPDATE0_REG, MAX77620_RTC_WRITE_UPDATE);
+
+            svcSleepThread(16'000'000ul);
+            return ret;
+        }
+
+        // Reads the reboot reason back from the RTC, as hekate will after the reboot: both magics
+        // and both halves. Horizon uses ALARM2 too, so it can change between our writes.
+        bool reboot_reason_set(I2cSession &session, rtc_reboot_reason_t const* rr) {
+            u8 val1 = 0, val2 = 0, magic1 = 0, magic2 = 0;
+
+            // Update RTC regs from RTC clock.
+            if (!i2c_send_byte(session, MAX77620_RTC_UPDATE0_REG, MAX77620_RTC_READ_UPDATE)) {
+                return false;
+            }
+            svcSleepThread(16'000'000ul);
+
+            return i2c_recv_byte(session, MAX77620_ALARM1_YEAR_REG, &val1) &&
+                   i2c_recv_byte(session, MAX77620_ALARM2_YEAR_REG, &val2) &&
+                   i2c_recv_byte(session, MAX77620_ALARM1_WEEKDAY_REG, &magic1) &&
+                   i2c_recv_byte(session, MAX77620_ALARM2_WEEKDAY_REG, &magic2) &&
+                   magic1 == RTC_REBOOT_REASON_MAGIC && magic2 == RTC_REBOOT_REASON_MAGIC &&
+                   val1 == rr->enc.val1 && val2 == rr->enc.val2;
+        }
+
     }
 
     bool Reboot(rtc_reboot_reason_t const* rr) {
-        Result rc = 0;
-
         I2cSession session = {};
-        if (R_FAILED(rc = i2cOpenSession(&session, I2cDevice_Max77620Rtc))) {
+        if (R_FAILED(i2cOpenSession(&session, I2cDevice_Max77620Rtc))) {
             i2cExit();
             return false;
         }
 
-        bool ret = 
-            max77620_rtc_stop_alarm(session) &&
-
-            // Set reboot reason.
-            i2c_send_byte(session, MAX77620_ALARM1_YEAR_REG, rr->enc.val1) &&
-            i2c_send_byte(session, MAX77620_ALARM2_YEAR_REG, rr->enc.val2) &&
-
-            // Set reboot reason magic.
-            i2c_send_byte(session, MAX77620_ALARM1_WEEKDAY_REG, RTC_REBOOT_REASON_MAGIC) &&
-            i2c_send_byte(session, MAX77620_ALARM2_WEEKDAY_REG, RTC_REBOOT_REASON_MAGIC) &&
-
-            // Update RTC clock from RTC regs.
-            i2c_send_byte(session, MAX77620_RTC_UPDATE0_REG, MAX77620_RTC_WRITE_UPDATE);
-
-        svcSleepThread(16'000'000ul);
+        // Written until it reads back right (a failed I2C transfer or a Horizon alarm write in
+        // between), at most 3 times. Without it hekate would boot its default entry.
+        bool ret = false;
+        for (int attempt = 0; attempt < 3 && !ret; ++attempt) {
+            ret = set_reboot_reason(session, rr) && reboot_reason_set(session, rr);
+        }
 
         i2csessionClose(&session);
 
-        if (!ret)
-            return false;
-
-        Payload::StageUsbPdTeardown();
-        return R_SUCCEEDED(spsmShutdown(true));
+        // The reboot itself is requested by the caller, once its SD card is unmounted
+        return ret;
     }
 }
