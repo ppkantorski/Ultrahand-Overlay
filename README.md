@@ -88,7 +88,7 @@ Overlays built on [libultrahand](https://github.com/ppkantorski/libultrahand) ge
 - **Launch integration:** key combos, hide/star state, and boot/exit package hooks
 - **Per-overlay themes:** a theme override for your overlay only
 - **Per-overlay wallpapers:** your own wallpaper (still or animated `.uaw`), left out automatically when the heap is too small
-- **Frosted glass:** the same blurred game background as Ultrahand, with the user's glass settings or your own (used by Status Monitor and UltraGB)
+- **Frosted glass:** the same blurred game background as Ultrahand, with the user's glass settings or your own
 - **Status bar widget:** optional clock, temperature and battery
 - **Translations:** text is translated when drawn, based on the active language
 - **Notifications:** `tsl::notification->show()` or `tsl::notification->showNow()` from overlay code, with text, font size, priority, duration, alignment and icon
