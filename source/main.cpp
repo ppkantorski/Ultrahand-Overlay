@@ -212,6 +212,17 @@ static std::string lastPackageMenu;
 
 static std::string lastMenu;
 static std::string lastMenuMode;
+
+// Scroll memory (tsl::Gui::pageKey): one key from up to three strings (FNV-1a, a 0 byte between them)
+[[gnu::noinline]] static size_t pageKeyOf(std::string_view a, std::string_view b = {}, std::string_view c = {}) {
+    u64 h = 0xcbf29ce484222325ULL;
+    for (const std::string_view s : { a, b, c }) {
+        for (const unsigned char ch : s) h = (h ^ ch) * 0x100000001b3ULL;
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
 static std::string lastKeyName;
 static bool hideUserGuide = false;
 static bool hidePackages = false;
@@ -1610,6 +1621,9 @@ private:
     static inline std::pair<size_t, size_t> s_themePageIndices{SIZE_MAX, SIZE_MAX};   // and the items' places (a name can be there twice)
 
 public:
+    // Scroll memory: one place per settings page
+    size_t pageKey() const override { return pageKeyOf(dropdownSelection); }
+
     UltrahandSettingsMenu(const std::string& selection = {}) : dropdownSelection(selection) {
         lastSelectedListItemFooter.clear();
     }
@@ -2909,7 +2923,7 @@ public:
                 setUltrahandConfig("wallpaper_filter", kFilterKeys[s_wallFilter]);
                 lastSelectedListItem = nullptr;    // points into this page, which swapTo deletes
                 tsl::swapTo<UltrahandSettingsMenu>(dropdownSelection);
-                triggerNavigationFeedback();
+                triggerMoveFeedback();
                 return true;
             }
             bool onLeftPage = false;
@@ -3020,6 +3034,9 @@ private:
     bool deleteItemFocused = false;
 
 public:
+    // Scroll memory: one place per overlay or package settings page
+    size_t pageKey() const override { return pageKeyOf(entryName, entryMode, dropdownSelection); }
+
     SettingsMenu(const std::string& name, const std::string& mode, const std::string& title = {}, const std::string& version = {}, const std::string& selection = {}, bool _requiresAMS110Handling = false)
         : entryName(name), entryMode(mode), title(title), version(version), dropdownSelection(selection), requiresAMS110Handling(_requiresAMS110Handling) {
             // Only store once
@@ -4253,6 +4270,9 @@ private:
     }
 
 public:
+    // Scroll memory: one place per selection list
+    size_t pageKey() const override { return pageKeyOf(filePath, specificKey); }
+
     SelectionOverlay(const std::string& path, const std::string& key, const std::string& footerKey, const std::string& _lastPackageHeader, const std::vector<std::vector<std::string>>& commands, bool showWidget = false)
         : filePath(path), specificKey(key), specifiedFooterKey(footerKey), lastPackageHeader(_lastPackageHeader), selectionCommands(commands), showWidget(showWidget) {
         //std::lock_guard<std::mutex> lock(transitionMutex);
@@ -7025,6 +7045,9 @@ private:
     std::string packageConfigIniPath;
 
 public:
+    // Scroll memory: one place per package page and submenu
+    size_t pageKey() const override { return pageKeyOf(packagePath, dropdownSection, currentPage); }
+
     /**
      * @brief Constructs a `PackageMenu` instance for a specific sub-menu path.
      *
@@ -7813,9 +7836,14 @@ private:
     bool useDefaultMenu = false;
     bool useOverlayLaunchArgs = false;
     std::string hiddenMenuMode, dropdownSection;
+    bool hiddenPage = false;   // this is a Hidden list
 
 
 public:
+    // Scroll memory: one place each for Overlays, Packages and their Hidden lists
+    // (hiddenPage, since going back clears hiddenMenuMode before the swap)
+    size_t pageKey() const override { return pageKeyOf(menuMode, dropdownSection) ^ hiddenPage; }
+
     /**
      * @brief Constructs a `MainMenu` instance.
      *
@@ -7894,6 +7922,7 @@ public:
             inMainMenu.store(false, std::memory_order_release);
         
         lastMenuMode = hiddenMenuMode;
+        hiddenPage = !hiddenMenuMode.empty();
         
         static bool hasInitialized = false;
         if (!hasInitialized) {
