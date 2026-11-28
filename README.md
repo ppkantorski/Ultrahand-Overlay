@@ -32,18 +32,14 @@ It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fo
 - Change volume (up to 150% with the included audio patch), backlight and system settings on the fly
 - Live progress for downloads, copies and installs
 - Touch works everywhere: scrolling, tapping, long-tap and swipes
-- Themes, wallpapers, sound packs and layout options
+- Home Shortcut: press `PLUS` (or tap the logo) in Settings to close Ultrahand and go HOME, or hold it for quick settings
+- Tools for restoring defaults, restoring the root package, cleaning the system INIs, dot cleaning the SD card and syncing the time over NTP
+- Themes, sound packs and layout options, with theme settings for the logo, text border, lines, selection highlight, versions and label colors
+- Wallpapers: still `.rgba` and `.png` or animated `.uaw`, each with its own exposure, brightness, highlights, shadows, contrast, black point, saturation, vibrance, warmth, tint and transparency
     - [Wallpaper Designer](https://ppkantorski.github.io/Ultrahand-Wallpaper/) in the browser: crop, adjust and export `.rgba` wallpapers (448×720) ready to copy over
-- **New in 2.6.0:**
-    - **Frosted Glass:** the menu background shows a blurred live view of the game behind it, with blur, darkness and color settings. It also works while Atmosphere cheats are active (With AMS Cheats). Needs a 6 MB or larger heap
-    - **Animated wallpapers:** `.uaw` video wallpapers next to still `.rgba` and `.png` ones, and the wallpaper list can be filtered by videos or images
-    - **Wallpaper adjustments:** exposure, brightness, highlights, shadows, contrast, black point, saturation, vibrance, warmth, tint and transparency, per wallpaper
-    - **Full color:** with a 10 MB heap, wallpapers and glass are drawn in full color instead of 4-bit
-    - **Theme Settings:** uniform logo, text border, bottom line, divider lines, edge line and more, plus version and label color options
-    - **Tools:** restore defaults, restore the root package, clean the system INIs, dot clean the SD card and sync the time over NTP
-    - **Home Shortcut:** press `PLUS` (or tap the logo) in Settings to close Ultrahand and go HOME, or hold it for quick settings
-    - Separate button and touch haptics, and a Switch 2 style for notifications
-- Notifications: packages and other sysmodules or apps can send messages to the overlay with JSON `.notify` files
+- Frosted Glass: a blurred live view of the game behind the menu instead of a flat background, with blur, darkness and color settings. It also works while Atmosphere cheats are active (With AMS Cheats). Needs a 6 MB or larger heap
+- Full color wallpapers and glass with a 10 MB heap (4-bit color below that)
+- Notifications: packages and other sysmodules or apps can send messages to the overlay with JSON `.notify` files, with an optional Switch 2 style
 
 There are more and more overlays built on [libultrahand](https://github.com/ppkantorski/libultrahand), and all of them can be launched and managed from Ultrahand:
 
