@@ -1349,10 +1349,6 @@ private:
                 returnJumpItemValue = cleanVersionLabel(returnJumpItemValue);
             } else if (iniKey == "hide_overlay_versions" || iniKey == "hide_package_versions") {
                 returnJumpItemValue.clear();
-            } else if (iniKey == "glass_with_cheats") {
-                // Reading through the cheat engine lowers the glass frame rate
-                if (actualState && tsl::notification)
-                    tsl::notification->showNow(NOTIFY_HEADER + GLASS_CHEATS_WARNING, 23);
             } else if (iniKey == "auto_ntp_sync") {
                 if (!state) {
                     if (!ult::isFile(NTP_SYNC_PENDING_FLAG_FILEPATH)) {
@@ -2705,11 +2701,9 @@ public:
             addHeader(list, LABEL_COLORS);
             addToggleRows(list, &ultrahandSection, kLabelColors);
         } else if (dropdownSelection == "glassMenu") {
-            // Frosted Glass (only listed from 6 MB up). With Cheats off, games held by Atmosphere's
-            // cheat engine get the normal background instead of glass.
+            // Frosted Glass (only listed from 6 MB up)
             addHeader(list, FROSTED_GLASS);
             createToggleListItem(list, ENABLE, useFrostedGlass, "frosted_glass", false, false, false, false);
-            createToggleListItem(list, GLASS_WITH_CHEATS, ult::glassWithCheats, "glass_with_cheats", false, false, false, false);
 
             const auto ultrahandSection = getKeyValuePairsFromSection(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME);
             s_glassUseBackgroundColor = iniBool(ultrahandSection, "glass_use_background_color", true);
@@ -9001,7 +8995,6 @@ void initializeSettingsAndDirectories() {
     ensureDefault("switch_2_style",            TRUE_STR);
     ensureDefault("text_border",               TRUE_STR);
     ensureDefault("frosted_glass",             FALSE_STR);
-    ensureDefault("glass_with_cheats",         TRUE_STR);
     ensureDefault("glass_use_background_color", TRUE_STR);
     ensureDefault("dynamic_tables",            TRUE_STR);
     ensureDefault("selection_bg",             TRUE_STR);
