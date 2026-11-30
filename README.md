@@ -1,4 +1,4 @@
-# Ultrahand Overlay (HOS 16.0.0+)
+# ☆ Ultrahand Overlay (HOS 16.0.0+)
 
 [![platform](https://img.shields.io/badge/platform-Switch-898c8c?logo=C++.svg)](https://gbatemp.net/forums/nintendo-switch.283/?prefix_id=44)
 [![language](https://img.shields.io/badge/language-C++-ba1632?logo=C++.svg)](https://github.com/topics/cpp)
