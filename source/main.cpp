@@ -5901,12 +5901,14 @@ bool drawCommandsMenu(
                                     switch (secondChar) {
                                         case 'f':
                                             // Could be ;footer=, ;footer_highlight=, or ;footer_color=
-                                            if (!foundFooter && cmdLen > FOOTER_PATTERN_LEN && _commandName[7] == '=') {
+                                            if (!foundFooter && cmdLen >= FOOTER_PATTERN_LEN) {
                                                 if (_commandName.compare(0, FOOTER_PATTERN_LEN, FOOTER_PATTERN) == 0) {
                                                     commandFooter = _commandName.substr(FOOTER_PATTERN_LEN);
-                                                    // If there are additional arguments, append them (handles spaces in footer)
+                                                    // Join further arguments (spaces in the footer). A quoted footer
+                                                    // arrives entirely in them, so don't start it with a space.
                                                     for (size_t j = 1; j < command.size(); ++j) {
-                                                        commandFooter += " " + command[j];
+                                                        if (!commandFooter.empty()) commandFooter += ' ';
+                                                        commandFooter += command[j];
                                                     }
                                                     removeQuotes(commandFooter);
                                                     foundFooter = true;
@@ -6201,9 +6203,11 @@ bool drawCommandsMenu(
                                 }
                                 if (commandName.compare(0, FOOTER_PATTERN_LEN, FOOTER_PATTERN) == 0) {
                                     commandFooter = commandName.substr(FOOTER_PATTERN_LEN);
-                                    // If there are additional arguments, append them (handles spaces in footer)
+                                    // Join further arguments (spaces in the footer). A quoted footer
+                                    // arrives entirely in them, so don't start it with a space.
                                     for (size_t j = 1; j < cmd.size(); ++j) {
-                                        commandFooter += " " + cmd[j];
+                                        if (!commandFooter.empty()) commandFooter += ' ';
+                                        commandFooter += cmd[j];
                                     }
                                     removeQuotes(commandFooter);
                                     continue;

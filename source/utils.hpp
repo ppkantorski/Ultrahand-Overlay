@@ -4297,19 +4297,20 @@ void handleCopyCommand(const std::vector<std::string>& cmd, const std::string& p
             return;
         }
         
-        if (!isFileOrDirectory(sourcePath)) {
-            #if USING_LOGGING_DIRECTIVE
-            if (!disableLogging)
-                logMessage("Source file or directory doesn't exist: " + sourcePath);
-            #endif
-            return;
-        }
-        
         if (sourcePath.find('*') != std::string::npos) {
             auto filterSet = loadFilterSet(filterListPath, packagePath);
             copyFileOrDirectoryByPattern(sourcePath, destinationPath, logSource, logDestination, filterSet.get());
             stageProtectedFromDir(destinationPath);
         } else {
+            // Checked here, not before the wildcard branch: a path with '*' in it never exists
+            // as written, so checking it first skipped every wildcard copy.
+            if (!isFileOrDirectory(sourcePath)) {
+                #if USING_LOGGING_DIRECTIVE
+                if (!disableLogging)
+                    logMessage("Source file or directory doesn't exist: " + sourcePath);
+                #endif
+                return;
+            }
             redirectIfProtected(destinationPath);
             const long long totalSize = getTotalSize(sourcePath);
             long long totalBytesCopied = 0;
