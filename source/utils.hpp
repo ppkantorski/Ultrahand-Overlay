@@ -879,7 +879,7 @@ static std::string resolveWildcardFromKnownPath(
  * It checks the firmware version and uses the appropriate function to get the device condition and disconnects
  * the controllers.
  */
-void powerOffAllControllers() {
+[[gnu::noinline]] void powerOffAllControllers() {
     Result rc;
     static s32 g_connected_count = 0;
     static BtdrvAddress g_addresses[8] = {};
@@ -3738,7 +3738,7 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
 inline bool txtLineExists(const std::string& filePath, const std::string& line);
 inline bool hexValMatches(const std::string& filePath, uint32_t offset, std::string expectedHex);
 inline bool hexValMatchesCustom(const std::string& filePath, const std::string& customAsciiPattern, const std::string& offsetStr, std::string expectedHex);
-inline bool moduleExists(u64 programId);
+[[gnu::noinline]] bool moduleExists(u64 programId);
 inline bool moduleIsActive(u64 programId);
 
 
@@ -4804,7 +4804,7 @@ static inline u64 parseTid(const std::string& s) {
 
 // Returns true when the module's content folder exists under /atmosphere/contents/.
 // This is true whether the module is currently running or not.
-inline bool moduleExists(u64 programId) {
+bool moduleExists(u64 programId) {
     if (programId == 0) return false;
     char path[FS_MAX_PATH];
     std::snprintf(path, sizeof(path), "/atmosphere/contents/%016lX", programId);

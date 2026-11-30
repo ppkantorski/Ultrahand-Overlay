@@ -328,7 +328,7 @@ std::string getValueOrDefault(const Map& data, const std::string& key, const std
 }
 
 
-inline void clearMemory() {
+[[gnu::noinline]] inline void clearMemory() {
     selectedFooterDict = {};
     clearIniMutexCache();
     clearHexSumCache();
