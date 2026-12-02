@@ -4450,9 +4450,18 @@ void handleMoveCommand(const std::vector<std::string>& cmd, const std::string& p
         setvbuf(sourceFile, nullptr, _IOFBF, FILE_BUFFER_SIZE);
         setvbuf(destFile, nullptr, _IOFBF, FILE_BUFFER_SIZE);
         
+        // On the heap: on the stack they made this function's frame ~17 KB on every move, list or not,
+        // and a move nested in two `exec`s ran past the interpreter thread's 32 KB stack (crash at the
+        // end of an update from the menu, update.ini [restore_sounds]).
         static constexpr size_t BUFFER_SIZE = 8192;
-        char sourceBuffer[BUFFER_SIZE];
-        char destBuffer[BUFFER_SIZE];
+        std::unique_ptr<char[]> lineBuffers(new (std::nothrow) char[2 * BUFFER_SIZE]);
+        if (!lineBuffers) {
+            fclose(sourceFile);
+            fclose(destFile);
+            return;
+        }
+        char* const sourceBuffer = lineBuffers.get();
+        char* const destBuffer = sourceBuffer + BUFFER_SIZE;
         
         // Static string for repeated log messages to reduce allocations
         #if USING_LOGGING_DIRECTIVE
@@ -5300,7 +5309,7 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                     char gracefulSvc[16] = {};
                     u32  gracefulCmd = 0;
                     {
-                        char tbPath[FS_MAX_PATH];
+                        char tbPath[64];             // (fixed 50-char path; FS_MAX_PATH grew every frame)
                         std::snprintf(tbPath, sizeof(tbPath),
                             "/atmosphere/contents/%016lX/toolbox.json", programId);
                         FILE* fp = std::fopen(tbPath, "rb");
@@ -5309,8 +5318,11 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                             const long sz = std::ftell(fp);
                             if (sz > 0 && sz <= 4096) {
                                 std::fseek(fp, 0, SEEK_SET);
-                                char tbBuf[4096];
-                                if (std::fread(tbBuf, 1, sz, fp) == static_cast<size_t>(sz)) {
+                                // On the heap: 4 KB here was in processCommand's frame for every
+                                // command, nested `exec` included. (+1: tbBuf[sz] at sz == 4096.)
+                                std::unique_ptr<char[]> tbMem(new (std::nothrow) char[sz + 1]);
+                                char* const tbBuf = tbMem.get();
+                                if (tbBuf && std::fread(tbBuf, 1, sz, fp) == static_cast<size_t>(sz)) {
                                     tbBuf[sz] = '\0';
                                     cJSON* tb = cJSON_ParseWithLength(tbBuf, sz);
                                     if (tb) {
