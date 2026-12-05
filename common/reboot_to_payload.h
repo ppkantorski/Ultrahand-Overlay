@@ -23,7 +23,9 @@ extern "C" {
 
 #define IRAM_PAYLOAD_MAX_SIZE 0x24000
 
-extern u8 g_reboot_payload[IRAM_PAYLOAD_MAX_SIZE];
+// The payload (IRAM_PAYLOAD_MAX_SIZE bytes), only while a reboot is set up: allocated by the payload
+// loader, freed once it's handed over (it isn't kept in the overlay's memory).
+extern u8* g_reboot_payload;
 
 void smc_reboot_to_payload(void);
 

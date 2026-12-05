@@ -504,34 +504,32 @@ void fuseDumpToIni(const std::string& outputPath = FUSE_DATA_INI_PATH) {
 }
 
 
-std::string getLocalIpAddress() {
-    Result rc;
-    u32 ipAddress;
-    
-    // Initialize nifm service
-    rc = nifmInitialize(NifmServiceType_System);
-    if (R_FAILED(rc)) {
-        // Failed to initialize, return default
+// airplaneState, when given, gets airplane mode ("on" / "off", or null) from the same nifm
+// session. Airplane mode is nifm's wireless communication switch, the one System Settings sets.
+std::string getLocalIpAddress(std::string* airplaneState = nullptr) {
+    if (airplaneState) *airplaneState = NULL_STR;
+    if (R_FAILED(nifmInitialize(NifmServiceType_System)))
         return UNAVAILABLE_SELECTION;
+    
+    if (airplaneState) {
+        bool wireless = true;
+        if (R_SUCCEEDED(nifmIsWirelessCommunicationEnabled(&wireless)))
+            *airplaneState = wireless ? OFF_STR : ON_STR;
     }
     
-    // Get the current IP address
-    rc = nifmGetCurrentIpAddress(&ipAddress);
-    if (R_SUCCEEDED(rc)) {
-        // Convert the IP address to a string
-        char ipStr[16];
-        snprintf(ipStr, sizeof(ipStr), "%u.%u.%u.%u",
-                 ipAddress & 0xFF,
-                 (ipAddress >> 8) & 0xFF,
-                 (ipAddress >> 16) & 0xFF,
-                 (ipAddress >> 24) & 0xFF);
-        nifmExit();
-        return std::string(ipStr);
-    } else {
-        // Clean up before returning default
-        nifmExit();
+    u32 ipAddress = 0;
+    const Result rc = nifmGetCurrentIpAddress(&ipAddress);
+    nifmExit();
+    if (R_FAILED(rc))
         return UNAVAILABLE_SELECTION;
-    }
+    
+    char ipStr[16];
+    snprintf(ipStr, sizeof(ipStr), "%u.%u.%u.%u",
+             ipAddress & 0xFF,
+             (ipAddress >> 8) & 0xFF,
+             (ipAddress >> 16) & 0xFF,
+             (ipAddress >> 24) & 0xFF);
+    return std::string(ipStr);
 }
 
 std::string getMasterVolumeLevel() {
@@ -3178,9 +3176,12 @@ void updateGeneralPlaceholders() {
         "{title_id}",
         "{build_id}",
         "{local_ip}",
+        "{airplane_state}",
         "{volume}",
         "{backlight}"
     };
+    std::string airplaneState;
+    std::string localIp = getLocalIpAddress(&airplaneState);   // one nifm session for both
     std::string values[] = {
         std::move(ovlLanguage),
         memoryVendor,
@@ -3200,7 +3201,8 @@ void updateGeneralPlaceholders() {
         ult::to_string(socIDDQ),
         getTitleIdAsString(),
         getBuildIdAsString(),
-        getLocalIpAddress(),
+        std::move(localIp),
+        std::move(airplaneState),
         getMasterVolumeLevel(),
         getBacklightLevel()
     };
@@ -4957,6 +4959,17 @@ static bool runCheckCommand(std::string_view name, const std::vector<std::string
                                                                     : moduleIsActive(parseTid(cmd[1]))) != negate));
         return true;
     }
+    if (name == "matching_val") {
+        // [!]matching_val <value> <value...>: the same text, after placeholders
+        if (cmdSize < 3) {
+            setCommandFailed();
+            return true;
+        }
+        std::string value = getUnquoted(cmd, 2);
+        for (size_t i = 3; i < cmdSize; ++i) { value += ' '; value += getUnquoted(cmd, i); }
+        setCommandResult((getUnquoted(cmd, 1) == value) != negate);
+        return true;
+    }
     const bool txt = name == "matching_txt_line", hex = name == "matching_hex_val",
                hexCustom = name == "matching_hex_val_custom", ini = name == "matching_ini_val";
     if (!txt && !hex && !hexCustom && !ini) return false;
@@ -5018,6 +5031,21 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
         case 'a':
             if (commandName == "add-ini-section") {
                 handleIniCommands(cmd, packagePath);
+                return;
+            }
+            if (commandName == "airplane") {
+                // airplane on | off
+                const std::string state = (cmdSize >= 2) ? getUnquoted(cmd, 1) : std::string();
+                if (state != ON_STR && state != OFF_STR) {
+                    setCommandFailed();
+                    return;
+                }
+                Result rc = nifmInitialize(NifmServiceType_System);
+                if (R_SUCCEEDED(rc)) {
+                    rc = nifmSetWirelessCommunicationEnabled(state == OFF_STR);
+                    nifmExit();
+                }
+                if (R_FAILED(rc)) setCommandFailed();
                 return;
             }
             break;
@@ -5208,6 +5236,14 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
             break;
             
         case 'h':
+            // hibernate: sleep through spsm (EnterSleep, cmd 1). Overlays can't reach am's sleep
+            // sequence. Returns after wake.
+            if (commandName == "hibernate") {
+                Service* spsm = spsmGetServiceSession();
+                if (!serviceIsActive(spsm) || R_FAILED(serviceDispatch(spsm, 1)))
+                    setCommandFailed();
+                return;
+            }
             if (commandName.compare(0, 7, "hex-by-") == 0) {
                 if (cmdSize >= 4) {
                     std::string sourcePath = getCmdPath(cmd, 1, packagePath);
@@ -5798,6 +5834,7 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
 //   matching_hex_val      <path> <offset> <hex>
 //   matching_hex_val_custom <path> <ascii_pattern> <offset> <hex>
 //   matching_ini_val      <path> <section> <key> <value>
+//   matching_val          <value> <value>
 //
 // matching_hex_val_custom resolves <offset> relative to the file offset of
 // <ascii_pattern> (e.g. "CUST"), via the same magic-scan + hexSumCache that
@@ -6110,6 +6147,11 @@ inline bool evaluateMenuCondition(std::string condition, const std::string& pack
         }
         removeQuotes(currentVal);
         return negate ^ (currentVal == expected);
+    }
+    if (mode == "matching_val") {
+        const std::string value = nextToken();
+        const std::string expected = remainder();
+        return negate ^ (value == expected);
     }
     return negate ^ false;
 }

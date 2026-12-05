@@ -7393,9 +7393,16 @@ public:
                     while (!returnContextStack.empty()) {
                         returnContextStack.pop();
                     }
+                    exitingUltrahand.store(true, release);
+                    // A notification is showing: hide and wait for it, as ovlmenu does (no
+                    // relaunch now, so no blink). ovlmenu is launched when it ends.
+                    if (tsl::notification && tsl::notification->isActive()) {
+                        tsl::Overlay::get()->closeAfter();
+                        tsl::Overlay::get()->hide(true);
+                        return true;
+                    }
                     ult::launchingOverlay.store(true, std::memory_order_release);
                     tsl::setNextOverlay(OVERLAY_PATH+"ovlmenu.ovl");
-                    exitingUltrahand.store(true, release);
                     tsl::Overlay::get()->close();
                     return true;
                 }
@@ -9149,6 +9156,73 @@ public:
         overlayFilesEpoch.fetch_add(1, std::memory_order_acq_rel);
         triggerBootCommands = true;
     } 
+
+    /**
+     * @brief The open combo or swipe while an exit waited on a notification (hidden).
+     *
+     * Puts up the first page (Overlays, or Packages with page swap) as a fresh start would,
+     * with no page, cursor or return memory, in place of a relaunch (no blink). Runs on the
+     * main thread between frames, while hidden.
+     */
+    virtual bool reopenFresh() override {
+        // Commands still running use the pages: relaunch instead
+        if (ult::runningInterpreter.load(std::memory_order_acquire)) return false;
+
+        // First, so a package page's exit commands still run (it checks returningToMain)
+        this->dropPages();
+
+        // Hidden without onHide (no fade): files may have changed since
+        fileInfoEpoch.fetch_add(1, std::memory_order_acq_rel);
+        overlayFilesEpoch.fetch_add(1, std::memory_order_acq_rel);
+
+        // A package opened by its launch combo (--package) is no longer what's open, and
+        // Ultrahand isn't being left after all
+        exitingUltrahand.store(false, std::memory_order_release);
+        selectedPackage.clear();
+        lastOverlayFilename.clear();   // as a fresh start that wasn't a combo return
+        lastOverlayMode.clear();
+        lastOpenPackagePath.clear();
+        comboReturnOverlayFilename.clear();
+        comboReturnOverlayMode.clear();
+        comboReturnPackageName.clear();
+        isComboReturnFrom = isComboReturnPackage = false;
+        while (!returnContextStack.empty()) returnContextStack.pop();
+        lastOpenDropdownSection.clear();
+        lastOpenCurrentPage.clear();
+        lastOpenPackageName.clear();
+        lastOpenPageHeader.clear();
+        lastOpenNestedLayer = 0;
+
+        // Page and cursor memory
+        mainMenuLeftItem.clear();
+        mainMenuRightItem.clear();
+        mainMenuLeftOffset = mainMenuRightOffset = -1.0f;
+        pkgPageCursors.clear();
+        pkgPageOffsets.clear();
+        jumpItemName.clear();
+        jumpItemValue.clear();
+        jumpItemExactMatch.store(true, std::memory_order_release);
+        returnJumpItemName.clear();
+        returnJumpItemValue.clear();
+        skipJumpReset.store(false, std::memory_order_release);
+
+        // Menu state
+        lastMenu.clear();
+        lastMenuMode.clear();
+        lastPackageMenu.clear();
+        returningToMain = returningToHiddenMain = returningToSettings = false;
+        returningToPackage = returningToSubPackage = returningToSelectionMenu = false;
+        inPackageMenu = inSubPackageMenu = inScriptMenu = inSelectionMenu = wasInHiddenMode = false;
+        nestedMenuCount = 0;
+        inHiddenMode.store(false, std::memory_order_release);
+        toPackages = false;
+        freshSpawn = true;
+        currentMenu = usePageSwap ? PACKAGES_STR : OVERLAYS_STR;
+        selectedListItem = lastSelectedListItem = nullptr;   // their pages are gone
+
+        this->startWith<MainMenu>();
+        return true;
+    }
 
     /**
      * @brief Loads the initial graphical user interface (GUI) for the overlay.
