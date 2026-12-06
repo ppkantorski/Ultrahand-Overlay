@@ -266,16 +266,32 @@ static bool isNotPackageFolder(const char* name) {
     return text;
 }
 
-// A package besides the root one is installed (stops at the first)
-static bool hasInstalledPackages() {
-    DIR* dir = opendir(PACKAGE_PATH.c_str());
-    if (!dir) return false;
-    bool found = false;
-    while (const dirent* entry = readdir(dir)) {
-        if (entry->d_type == DT_DIR && !isNotPackageFolder(entry->d_name)) { found = true; break; }
+// The installed packages' folders, listed once per fileInfoEpoch (as ListInfoCache keeps their
+// headers): swapping pages, or the overlays page with Inline Packages, doesn't list the folder
+// again. A command (start and end) or hiding the overlay lists it afresh. Main thread only.
+static const std::vector<std::string>& packageFolders() {
+    static std::vector<std::string> folders;
+    static u32 listedEpoch = 0;
+    static bool listed = false;
+    const u32 epoch = fileInfoEpoch.load(std::memory_order_acquire);
+    if (!listed || epoch != listedEpoch) {
+        listed = true;
+        listedEpoch = epoch;
+        createDirectory(PACKAGE_PATH);
+        if (!isFile(PACKAGES_INI_FILEPATH)) {
+            if (FILE* createFile = fopen(PACKAGES_INI_FILEPATH.c_str(), "w")) fclose(createFile);
+        }
+        folders = getSubdirectories(PACKAGE_PATH);
+        folders.erase(std::remove_if(folders.begin(), folders.end(),
+                                     [](const std::string& name) { return isNotPackageFolder(name.c_str()); }),
+                      folders.end());
     }
-    closedir(dir);
-    return found;
+    return folders;
+}
+
+// A package besides the root one is installed
+static bool hasInstalledPackages() {
+    return !packageFolders().empty();
 }
 
 // The package whose lang/<language>.json is in the translation cache (empty: none)
@@ -310,6 +326,16 @@ static const std::string& listName(const std::unordered_map<std::string, std::st
     return (it != translations.end()) ? it->second : name;
 }
 
+[[gnu::noinline]] static void clearPackageTranslations() {
+    translatedPackagePath.clear();
+    std::unique_lock<std::shared_mutex> writeLock(tsl::gfx::s_translationCacheMutex);
+    ult::clearTranslationCache();
+}
+
+static void unloadPackageTranslations() {
+    if (!translatedPackagePath.empty()) clearPackageTranslations();
+}
+
 // Puts the package's lang/<language>.json in the translation cache in place of what's there (no
 // file: empty). Nothing is read when that package's is already in. The cache translates all that's
 // drawn, so the root package's (PACKAGE_PATH) is in only while its own items are built on the main
@@ -317,10 +343,16 @@ static const std::string& listName(const std::unordered_map<std::string, std::st
 // itself, where the overlays, the packages and Ultrahand's own text stay as they are.
 static void loadPackageTranslations(const std::string& packagePath) {
     if (translatedPackagePath == packagePath) return;
-    translatedPackagePath = packagePath;
-
     readListTranslations();   // (the language too)
     const bool isRoot = (packagePath == PACKAGE_PATH);
+    // The root package without a lang file: nothing to put in (the cache is left as it is, empty
+    // outside a package), so building the main menu touches it at no point
+    if (isRoot && rootTranslations.empty()) {
+        unloadPackageTranslations();
+        return;
+    }
+    translatedPackagePath = packagePath;
+
     const std::string jsonPath = isRoot ? std::string() : packagePath + "lang/" + packageLangCode + ".json";
 
     std::unique_lock<std::shared_mutex> writeLock(tsl::gfx::s_translationCacheMutex);
@@ -330,16 +362,6 @@ static void loadPackageTranslations(const std::string& packagePath) {
     } else if (isFile(jsonPath) && ult::loadTranslationsFromJSON(jsonPath)) {
         ult::translationCache.erase(CAPITAL_ULTRAHAND_PROJECT_NAME);   // the logo stays
     }
-}
-
-[[gnu::noinline]] static void clearPackageTranslations() {
-    translatedPackagePath.clear();
-    std::unique_lock<std::shared_mutex> writeLock(tsl::gfx::s_translationCacheMutex);
-    ult::clearTranslationCache();
-}
-
-static void unloadPackageTranslations() {
-    if (!translatedPackagePath.empty()) clearPackageTranslations();
 }
 
 // A page opened from a root package item: the root package's translations
@@ -3758,6 +3780,7 @@ public:
                 if (hasTarget) {
                     deleteFileOrDirectory(targetPath);
                     removeIniSection(settingsIniPath, entryName);
+                    fileInfoEpoch.fetch_add(1, std::memory_order_acq_rel);   // the lists read the folder afresh
         
                     if (lastSelectedListItem) {
                         lastSelectedListItem->setValue(CHECKMARK_SYMBOL);
@@ -4547,7 +4570,7 @@ public:
 
             // Apply placeholder replacements in-place
             for (auto& arg : cmd) {
-                replacePlaceholdersInArg(arg, generalPlaceholders);
+                replaceGeneralPlaceholders(arg);
             }
 
             const std::string& commandName = cmd[0]; // Now assigns to string_view - no copy
@@ -8737,12 +8760,7 @@ public:
         bool anyPackage = false;
         if (dropdownSection.empty()) {
             readListTranslations();
-            createDirectory(PACKAGE_PATH);
-            
-            if (!isFile(PACKAGES_INI_FILEPATH)) {
-                FILE* createFile = fopen(PACKAGES_INI_FILEPATH.c_str(), "w");
-                if (createFile) fclose(createFile);
-            }
+            const std::vector<std::string>& subdirectories = packageFolders();   // (folder and packages.ini made too)
     
             std::set<std::string> packageSet;
             bool drawHiddenTab = false;
@@ -8750,13 +8768,6 @@ public:
             // Scope to immediately free INI data
             {
                 auto packagesIniData = getParsedDataFromIniFile(PACKAGES_INI_FILEPATH);
-                auto subdirectories = getSubdirectories(PACKAGE_PATH);
-    
-                subdirectories.erase(
-                    std::remove_if(subdirectories.begin(), subdirectories.end(),
-                        [](const std::string& dirName) { return isNotPackageFolder(dirName.c_str()); }),
-                    subdirectories.end()
-                );
     
                 bool packagesNeedsUpdate = false;
     
@@ -8854,8 +8865,7 @@ public:
                     newPackageName = taintedPackageName.substr(positions[2] + 1, positions[1] - positions[2] - 1);
                 }
                 
-                const std::string packageFilePath = PACKAGE_PATH + packageName + "/";
-                if (!isDirectory(packageFilePath)) continue;
+                const std::string packageFilePath = PACKAGE_PATH + packageName + "/";   // (listed above: a folder)
     
                 const bool newStarred = !packageStarred;
     

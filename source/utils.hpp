@@ -508,7 +508,8 @@ void fuseDumpToIni(const std::string& outputPath = FUSE_DATA_INI_PATH) {
 
 // airplaneState, when given, gets airplane mode ("on" / "off", or null) from the same nifm
 // session. Airplane mode is nifm's wireless communication switch, the one System Settings sets.
-std::string getLocalIpAddress(std::string* airplaneState = nullptr) {
+// wantIp false: airplane mode only (the address isn't asked for; "" is returned)
+std::string getLocalIpAddress(std::string* airplaneState = nullptr, bool wantIp = true) {
     if (airplaneState) *airplaneState = NULL_STR;
     if (R_FAILED(nifmInitialize(NifmServiceType_System)))
         return UNAVAILABLE_SELECTION;
@@ -517,6 +518,10 @@ std::string getLocalIpAddress(std::string* airplaneState = nullptr) {
         bool wireless = true;
         if (R_SUCCEEDED(nifmIsWirelessCommunicationEnabled(&wireless)))
             *airplaneState = wireless ? OFF_STR : ON_STR;
+    }
+    if (!wantIp) {
+        nifmExit();
+        return {};
     }
     
     u32 ipAddress = 0;
@@ -2528,20 +2533,6 @@ void replaceAllPlaceholders(std::string& source, const std::string& placeholder,
 
 
 
-// Helper function to replace all placeholders in a single pass
-bool replacePlaceholdersInArg(std::string& source, const std::unordered_map<std::string, std::string>& replacements) {
-    bool replaced = false;
-    size_t pos;
-    for (const auto& [placeholder, replacement] : replacements) {
-        pos = 0;
-        while ((pos = source.find(placeholder, pos)) != std::string::npos) {
-            source.replace(pos, placeholder.length(), replacement);
-            pos += replacement.length();  // Move past the replacement to avoid infinite loop
-            replaced = true;
-        }
-    }
-    return replaced;
-}
 
 // Expand {file_source}, {file_name}, {folder_name}, {index} in a single argument.
 // Same replacement order as the original inline code in getSourceReplacement.
@@ -3151,7 +3142,7 @@ static size_t findMatchingClose(const std::string& s,
  * @return true if any replacements were made, false otherwise
  *
  * @note Simple placeholders like {ram_vendor}, {hos_version} should be resolved by
- *       replacePlaceholdersInArg() before calling this function.
+ *       replaceGeneralPlaceholders() before calling this function.
  * @note Source placeholders like {list_source(*)}, {file_source} are resolved in
  *       getSourceReplacement() and will be skipped by this function.
  */
@@ -3245,74 +3236,96 @@ bool replacePlaceholdersRecursively(
 }
 
 
-std::unordered_map<std::string, std::string> generalPlaceholders;
+// General placeholders ({ram_vendor}, {local_ip}, {volume}, ...). Each value is read the first
+// time it's used after a refresh (updateGeneralPlaceholders), so a menu or command only pays for
+// the ones it has: without any, no config read and no service (nifm, audctl, lbl, pm) is opened.
+// The menu and the interpreter thread both use them: under a lock.
+namespace {
+    constexpr const char* kGeneralKeys[] = {
+        "{ovl_language}", "{ram_vendor}", "{ram_model}", "{ram_size_gb}",
+        "{ams_version}", "{hos_version}", "{hekate_version}", "{ovlloader_version}",
+        "{ultrahand_version}", "{package_version}",
+        "{cpu_speedo}", "{cpu_iddq}", "{gpu_speedo}", "{gpu_iddq}", "{soc_speedo}", "{soc_iddq}",
+        "{title_id}", "{build_id}", "{local_ip}", "{airplane_state}",
+        "{volume}", "{master_volume}", "{backlight}"
+    };
+    constexpr size_t kGeneralCount = sizeof(kGeneralKeys) / sizeof(kGeneralKeys[0]);
+    enum : size_t { kLocalIp = 18, kAirplaneState = 19 };
+    // (generalValue's cases follow this order; the last, {backlight}, is its default)
+    static_assert(kGeneralCount == 23 && kGeneralCount <= 32);
+    static_assert(std::string_view(kGeneralKeys[kLocalIp]) == "{local_ip}" &&
+                  std::string_view(kGeneralKeys[kAirplaneState]) == "{airplane_state}" &&
+                  std::string_view(kGeneralKeys[22]) == "{backlight}");
+
+    std::mutex  g_generalMutex;
+    std::string g_generalValues[kGeneralCount];
+    u32         g_generalValid = 0;   // bit i: g_generalValues[i] read since the last refresh
+
+    // The value of kGeneralKeys[index], read now (under g_generalMutex)
+    const std::string& generalValue(size_t index) {
+        if (g_generalValid & (1u << index)) return g_generalValues[index];
+        std::string& value = g_generalValues[index];
+        switch (index) {
+            case 0:
+                value = parseValueFromIniSection(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, DEFAULT_LANG_STR);
+                if (value.empty()) value = "en";
+                break;
+            case 1:  value = memoryVendor; break;
+            case 2:  value = memoryModel; break;
+            case 3:  value = is8GBEnabled ? "8" : "4"; break;
+            case 4:  value = amsVersion; break;
+            case 5:  value = hosVersion; break;
+            case 6:  value = hekateVersion; break;
+            case 7:  value = ovlloaderVersion; break;
+            case 8:  value = APP_VERSION; break;
+            case 9:  value = packageRootLayerVersion; break;
+            case 10: value = ult::to_string(cpuSpeedo0); break;
+            case 11: value = ult::to_string(cpuIDDQ); break;
+            case 12: value = ult::to_string(cpuSpeedo2); break;
+            case 13: value = ult::to_string(gpuIDDQ); break;
+            case 14: value = ult::to_string(socSpeedo0); break;
+            case 15: value = ult::to_string(socIDDQ); break;
+            case 16: value = getTitleIdAsString(); break;
+            case 17: value = getBuildIdAsString(); break;
+            case kLocalIp:   // with airplane mode: one nifm session for both
+                value = getLocalIpAddress(&g_generalValues[kAirplaneState]);
+                g_generalValid |= (1u << kAirplaneState);
+                break;
+            case kAirplaneState:   // alone (no {local_ip} before it in this arg): no address asked for
+                getLocalIpAddress(&value, false);
+                break;
+            case 20: value = getSystemVolumeLevel(); break;
+            case 21: value = getMasterVolumeLevel(); break;
+            default: value = getBacklightLevel(); break;
+        }
+        g_generalValid |= (1u << index);
+        return value;
+    }
+}
+
+// Marks every value stale: each is read again the next time it's used
 void updateGeneralPlaceholders() {
-    // {ovl_language}: the currently selected overlay language code
-    // ("en", "es", "ja", "zh-cn", ...).  Read fresh from config.ini on every
-    // update so a language change is reflected the next time placeholders are
-    // resolved.
-    std::string ovlLanguage = parseValueFromIniSection(
-        ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, DEFAULT_LANG_STR);
-    if (ovlLanguage.empty()) ovlLanguage = "en";
+    std::lock_guard<std::mutex> lock(g_generalMutex);
+    g_generalValid = 0;
+}
 
-    // Keys and their current values, in matching order
-    static constexpr const char* keys[] = {
-        "{ovl_language}",
-        "{ram_vendor}",
-        "{ram_model}",
-        "{ram_size_gb}",
-        "{ams_version}",
-        "{hos_version}",
-        "{hekate_version}",
-        "{ovlloader_version}",
-        "{ultrahand_version}",
-        "{package_version}",
-        "{cpu_speedo}",
-        "{cpu_iddq}",
-        "{gpu_speedo}",
-        "{gpu_iddq}",
-        "{soc_speedo}",
-        "{soc_iddq}",
-        "{title_id}",
-        "{build_id}",
-        "{local_ip}",
-        "{airplane_state}",
-        "{volume}",
-        "{master_volume}",
-        "{backlight}"
-    };
-    std::string airplaneState;
-    std::string localIp = getLocalIpAddress(&airplaneState);   // one nifm session for both
-    std::string values[] = {
-        std::move(ovlLanguage),
-        memoryVendor,
-        memoryModel,
-        is8GBEnabled ? "8" : "4",
-        amsVersion,
-        hosVersion,
-        hekateVersion,
-        ovlloaderVersion,
-        APP_VERSION,
-        packageRootLayerVersion,
-        ult::to_string(cpuSpeedo0),
-        ult::to_string(cpuIDDQ),
-        ult::to_string(cpuSpeedo2),
-        ult::to_string(gpuIDDQ),
-        ult::to_string(socSpeedo0),
-        ult::to_string(socIDDQ),
-        getTitleIdAsString(),
-        getBuildIdAsString(),
-        std::move(localIp),
-        std::move(airplaneState),
-        getSystemVolumeLevel(),
-        getMasterVolumeLevel(),
-        getBacklightLevel()
-    };
-    static_assert(sizeof(values) / sizeof(values[0]) == sizeof(keys) / sizeof(keys[0]));
-
-    generalPlaceholders.clear();
-    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i)
-        generalPlaceholders.emplace(keys[i], std::move(values[i]));
+// Replaces the general placeholders in arg (values read on first use). True if any was.
+bool replaceGeneralPlaceholders(std::string& arg) {
+    if (arg.find('{') == std::string::npos) return false;
+    std::lock_guard<std::mutex> lock(g_generalMutex);
+    bool replaced = false;
+    for (size_t i = 0; i < kGeneralCount; ++i) {
+        const std::string_view key = kGeneralKeys[i];
+        size_t pos = arg.find(key);
+        if (pos == std::string::npos) continue;
+        const std::string& value = generalValue(i);
+        do {
+            arg.replace(pos, key.size(), value);
+            pos = arg.find(key, pos + value.size());
+        } while (pos != std::string::npos);
+        replaced = true;
+    }
+    return replaced;
 }
 
 // CRC32 (ISO 3309 / ITU-T V.42) of a file as 8 uppercase hex digits, or NULL_STR if it
@@ -3805,7 +3818,7 @@ bool applyPlaceholderReplacements(std::vector<std::string>& cmd, const std::stri
                 updateGeneralPlaceholders();
                 generalUpdated = true;
             }
-            if (replacePlaceholdersInArg(arg, generalPlaceholders))
+            if (replaceGeneralPlaceholders(arg))
                 replacementsMade = true;
         }
 
@@ -6155,7 +6168,7 @@ using MenuConditionIniCache = std::unordered_map<std::string, std::map<std::stri
 // unknown mode or missing argument returns false.
 inline bool evaluateMenuCondition(std::string condition, const std::string& packagePath,
                                   MenuConditionIniCache* iniCache = nullptr) {
-    replacePlaceholdersInArg(condition, generalPlaceholders);
+    replaceGeneralPlaceholders(condition);
 
     size_t pos = 0;
     const size_t end = condition.size();
@@ -6304,9 +6317,8 @@ inline bool evaluateMenuCondition(std::string condition, const std::string& pack
 // the section's lines: those before the ;value= line; the last of each kind counts, as for a
 // command), and
 // {math(...)}, {if_...(...)}, nested. Only those lines are taken from the section: nothing runs.
-// The general placeholders come from generalPlaceholders as the menu build refreshed them (as for
-// ;toggle_state_condition=): filled in first, so nothing here refreshes them again (no service
-// calls, and the map is only read, never rewritten, while the interpreter thread may use it).
+// The general placeholders are filled in first, as the menu build last refreshed them (as for
+// ;toggle_state_condition=): nothing here refreshes them again (a value is read at most once).
 // Returns the resolved text ("" if it didn't resolve).
 inline std::string resolveMenuValue(const std::string& expr,
                                     const std::vector<std::vector<std::string>>& sectionCommands,
@@ -6325,7 +6337,7 @@ inline std::string resolveMenuValue(const std::string& expr,
     cmds.push_back({"value", expr});
     for (auto& c : cmds)
         for (auto& arg : c)
-            replacePlaceholdersInArg(arg, generalPlaceholders);
+            replaceGeneralPlaceholders(arg);
     applyPlaceholderReplacementsToCommands(cmds, packagePath);
     // Every line taken above is used up there (and left out), so only the value line can be
     // left: none when it was under the other model's erista: / mariko:
