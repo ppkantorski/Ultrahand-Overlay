@@ -1921,10 +1921,10 @@ public:
             convertComboToUnicode(keyCombo);
             currentTheme = (currentTheme.empty() || currentTheme == DEFAULT_STR) ? DEFAULT : currentTheme;
 
-            if (isDirectory(LOADED_SOUNDS_PATH))
-                currentSounds = currentSounds.empty() ? DEFAULT_STR : currentSounds;
-            else
-                currentSounds = currentSounds.empty() ? OPTION_SYMBOL : currentSounds;
+            if (currentSounds.empty())
+                currentSounds = isDirectory(LOADED_SOUNDS_PATH) ? DEFAULT : OPTION_SYMBOL;
+            else if (currentSounds == DEFAULT_STR)
+                currentSounds = DEFAULT;   // shown in the UI language, as the theme's
 
             if (!limitedMemory) {
                 currentWallpaper = (currentWallpaper.empty() || currentWallpaper == OPTION_SYMBOL) ? OPTION_SYMBOL : currentWallpaper;
@@ -2419,13 +2419,15 @@ public:
                 soundsName = getNameFromPath(soundsFile);
                 dropExtension(soundsName);
         
-                tsl::elm::ListItem* listItem = new tsl::elm::SilentListItem(soundsName);
+                // The default pack shown in the UI language (soundsName stays the config value)
+                const std::string& shownName = (soundsName == DEFAULT_STR) ? DEFAULT : soundsName;
+                tsl::elm::ListItem* listItem = new tsl::elm::SilentListItem(shownName);
                 listItem->setRadioSelector();
                 if (soundsName == currentSounds) {
                     listItem->setValue(CHECKMARK_SYMBOL);
                     lastSelectedListItem = listItem;
                 }
-                listItem->setClickListener([soundsName, soundsFile, listItem](uint64_t keys) {
+                listItem->setClickListener([soundsName, shownName, soundsFile, listItem](uint64_t keys) {
                     if (runningInterpreter.load(acquire)) return false;
         
                     if ((keys & KEY_A && !(keys & ~KEY_A & ALL_KEYS_MASK))) {
@@ -2442,7 +2444,7 @@ public:
                         reloadSoundCacheNow.store(true, std::memory_order_release);
                         triggerEnterFeedback();
 
-                        updateSelectionUI(listItem, soundsName);
+                        updateSelectionUI(listItem, shownName);
                         return true;
                     }
                     return false;
