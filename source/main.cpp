@@ -1265,14 +1265,16 @@ private:
         }
     }
 
-    // UI settings' Wallpaper row: its value in the off text colour while off (the dots) or under the
-    // frosted glass. Decided as it's drawn: Frosted Glass can be switched on its own page while this
-    // one waits below, and nothing rebuilds it on the way back. Only a change sets the colour.
-    class WallpaperValueListItem : public tsl::elm::ListItem {
+    // UI settings' Sounds and Wallpaper rows: the value in the off text colour while off (the dots),
+    // and Wallpaper's under the frosted glass too. Decided as it's drawn: Frosted Glass can be
+    // switched on its own page while this one waits below, and nothing rebuilds it on the way back.
+    // Only a change sets the colour.
+    class OffValueListItem : public tsl::elm::ListItem {
     public:
-        using tsl::elm::ListItem::ListItem;
+        OffValueListItem(const std::string& title, bool offUnderGlass)
+            : tsl::elm::ListItem(title), m_offUnderGlass(offUnderGlass) {}
         void draw(tsl::gfx::Renderer* renderer) override {
-            const bool off = useFrostedGlass || this->getValue() == OPTION_SYMBOL;
+            const bool off = (m_offUnderGlass && useFrostedGlass) || this->getValue() == OPTION_SYMBOL;
             if (off != m_off || !m_set) {
                 m_off = off;
                 m_set = true;
@@ -1282,11 +1284,13 @@ private:
             tsl::elm::ListItem::draw(renderer);
         }
     private:
-        bool m_off = false, m_set = false;
+        bool m_offUnderGlass, m_off = false, m_set = false;
     };
 
     tsl::elm::ListItem* addListItem(tsl::elm::List* list, const std::string& title, const std::string& value, const char* targetMenuStr) {
-        auto* listItem = !strcmp(targetMenuStr, "wallpaperMenu") ? new WallpaperValueListItem(title) : new tsl::elm::ListItem(title);
+        const bool wallpaper = !strcmp(targetMenuStr, "wallpaperMenu");
+        auto* listItem = (wallpaper || !strcmp(targetMenuStr, "soundsMenu")) ? new OffValueListItem(title, wallpaper)
+                                                                            : new tsl::elm::ListItem(title);
         listItem->setValue(value);
         listItem->setClickListener([listItem, targetMenu = std::string(targetMenuStr)](uint64_t keys) {
             if (runningInterpreter.load(acquire))
@@ -1916,7 +1920,7 @@ public:
             addListItem(list, SOUNDS, currentSounds, "soundsMenu");
 
             if (!limitedMemory) {   // not on 4 MB heaps: no wallpaper, and glass never runs there
-                addListItem(list, WALLPAPER, currentWallpaper, "wallpaperMenu");   // (its value colour: see WallpaperValueListItem)
+                addListItem(list, WALLPAPER, currentWallpaper, "wallpaperMenu");   // (its value colour: see OffValueListItem)
                 addListItem(list, FROSTED_GLASS, DROPDOWN_SYMBOL, "glassMenu");
             }
             addListItem(list, WIDGET, DROPDOWN_SYMBOL, "widgetMenu");
