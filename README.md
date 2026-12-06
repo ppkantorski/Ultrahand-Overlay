@@ -29,12 +29,14 @@ It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fo
 - Opens from any game with a hotkey or a swipe, without suspending the game
 - Launch and manage overlays and packages, each with its own key combo if you like
 - Install and run community packages from [Ultrahand Packages](https://github.com/ppkantorski/Ultrahand-Packages)
-- Change volume (up to 150% with the included audio patch), backlight and system settings on the fly
+- Change the volume, backlight, Airplane Mode and other system settings on the fly, with a master volume up to 150% (included audio patch) that can apply in handheld only, docked only or both
 - Live progress for downloads, copies and installs
 - Touch works everywhere: scrolling, tapping, long-tap and swipes
 - Home Shortcut: press `PLUS` (or tap the logo) in Settings to close Ultrahand and go HOME, or hold it for quick settings
 - Tools for restoring defaults, restoring the root package, cleaning the system INIs, dot cleaning the SD card and syncing the time over NTP
-- Themes, sound packs and layout options, with theme settings for the logo, text border, lines, selection highlight, versions and label colors
+- Layout options: packages listed under the overlays (Inline Packages), a single page, the root package first, or the pages swapped
+- Translate overlay and package names with a `lang` folder next to them
+- Themes and sound packs, with theme settings for the logo, text border, lines, selection highlight, versions and label colors
 - Wallpapers: still `.rgba` and `.png` or animated `.uaw`, each with its own exposure, brightness, highlights, shadows, contrast, black point, saturation, vibrance, warmth, tint and transparency
     - [Wallpaper Designer](https://ppkantorski.github.io/Ultrahand-Wallpaper/) in the browser: crop, adjust and export `.rgba` wallpapers (448×720) ready to copy over
 - Frosted Glass: a blurred live view of the game behind the menu instead of a flat background, with blur, darkness and color settings. It also works while Atmosphere cheats are active (With AMS Cheats). Needs a 6 MB or larger heap
@@ -62,19 +64,19 @@ For more, see [Ultrahand Overlays](https://github.com/ppkantorski#ultrahand-over
 Packages are INI files that build their own menus. They can use:
 - **Launch integration:** a key combo per package, hide/star state, and boot/exit hooks (`boot_package.ini` / `exit_package.ini`)
 - **Overlay control:** launch overlays, run package sections, go back, exit to the menu
-- **Dynamic UI:** toggles, sliders, dropdowns, tables (written inline or loaded from a text file), notifications (title, duration, alignment, icon), `set-footer`, and `refresh` for the page, theme or wallpaper
+- **Dynamic UI:** toggles, sliders (with an icon, and a live start value such as the current volume or brightness), dropdowns, tables (written inline or loaded from a text file), notifications (title, duration, alignment, icon), `set-footer`, and `refresh` for the page, theme or wallpaper
 - **Status bar widget:** optional clock, temperature and battery
-- **Translations:** package text is translated when drawn, based on the system language
-- **Notifications:** `notify` / `notify-now` show a message from a script. A `.notify` JSON file in `/config/ultrahand/notifications/` queues one that stays until it's dismissed
-- **Placeholders:** values from INI, JSON, hex, list, file and time sources, hardware info (`{ams_version}`, `{hos_version}`, `{title_id}`, `{build_id}`, `{ram_vendor}`, `{local_ip}`, `{volume}`, `{backlight}`, fuse data and more), plus math and string operations
-- **Conditions:** `try:` blocks, `path_exists`, `erista:` / `mariko:` sections, version checks
+- **Translations:** a package's `lang/<language>.json` translates its text in Ultrahand's language. `/switch/.packages/lang/` does the same for the root package and the package names, and `/switch/.overlays/lang/` for the overlay names
+- **Notifications:** `notify` / `notify-now` show a message from a script. A `.notify` JSON file in `/config/ultrahand/notifications/` queues one. A file that waited more than 3 s before an overlay could show it (e.g. while a non-libultrahand overlay was open) is dropped, unless it sets `"live": false`
+- **Placeholders:** values from INI, JSON, hex, list, file and time sources, hardware info (`{ams_version}`, `{hos_version}`, `{title_id}`, `{build_id}`, `{ram_vendor}`, `{local_ip}`, `{airplane_state}`, `{volume}`, `{master_volume}`, `{backlight}`, fuse data and more), plus math and string operations
+- **Conditions:** `try:` blocks, checks such as `path_exists` and `matching_val`, `erista:` / `mariko:` sections, version checks, and conditions for showing an item or a toggle's state
 - **File operations:** copy, move, delete, rename, mkdir, touch, mirror, compare, flag, dot-clean
 - **Download and extraction:** download with retry and unzip. The first download does a one-time NTP sync with `pool.ntp.org`, so SSL handshakes don't fail on a wrong clock
 - **INI editing:** get/set values and keys, add/rename/remove sections and keys, bulk edits by pattern
 - **JSON editing:** get/set values and keys
 - **Hex editing:** by offset, swap, string, decimal, reversed decimal, custom pattern offset, and hex pattern replacement
 - **Mod conversion:** `.pchtxt` to `.ips` or Atmosphere cheat format
-- **System control:** reboot (to a Hekate boot entry, ini, UMS or payload), shutdown, volume, backlight, region
+- **System control:** reboot (to a Hekate boot entry, ini, UMS or payload), shutdown, sleep, Airplane Mode, volume, master volume, backlight, region
 
 The [Wiki](https://github.com/ppkantorski/Ultrahand-Overlay/wiki) has the full documentation.
 
@@ -90,8 +92,8 @@ Overlays built on [libultrahand](https://github.com/ppkantorski/libultrahand) ge
 - **Per-overlay wallpapers:** your own wallpaper (still or animated `.uaw`), left out automatically when the heap is too small
 - **Frosted glass:** the same blurred game background as Ultrahand, with the user's glass settings or your own
 - **Status bar widget:** optional clock, temperature and battery
-- **Translations:** text is translated when drawn, based on the active language
-- **Notifications:** `tsl::notification->show()` or `tsl::notification->showNow()` from overlay code, with text, font size, priority, duration, alignment and icon
+- **Translations:** text is translated when drawn, based on Ultrahand's language
+- **Notifications:** `tsl::notification->show()` or `tsl::notification->showNow()` from overlay code, with text, font size, priority, duration, alignment and icon. `.notify` files left from while no libultrahand overlay ran are dropped instead of piling up
 - **File and path utilities:** copy, move, delete, mkdir, wildcard matching and directory walking
 - **Download and extraction:** curl downloads and zip extraction, with the same one-time NTP sync with `pool.ntp.org` on the first download
 - **INI, JSON and hex utilities:** read and write INI files, JSON files and binary data
@@ -154,7 +156,7 @@ Press `PLUS` on the main screen to open Settings.
   - Silence them, set the maximum number shown, turn the startup notification on or off, Switch 2 style
   - Other sysmodules and apps can send notifications with `.notify` JSON files in `/config/ultrahand/notifications/`, filtered per app, with 50×50 RGBA icons
   - **API Toggle Hotkey:** hold `MINUS` for about 4s to turn API notifications on or off
-- **System:** device info, and the overlay heap size (4 / 6 / 8 / 10 MB)
+- **System:** device info, and the overlay heap size (4 / 6 / 8 / 10 MB, or more if set elsewhere)
   - **Tools** (next page): restore defaults, restore the root package, clean system INIs, dot clean the SD card, NTP time sync. Hold `A` to run one
 - **Software Update:** check for and install updates from the overlay
 - **Theme:** pick a theme from `/config/ultrahand/themes/`
@@ -167,12 +169,10 @@ Press `PLUS` on the main screen to open Settings.
 - **Widget:** turn status bar items on or off:
   - Clock, SOC temperature, PCB temperature, battery
   - Backdrop, extended backdrop, border
-- **Miscellaneous:** smaller toggles, including:
-  - Launch combos, swipe to open, Home Shortcut, stick navigation, button and touch haptics, hold duration
-  - Opaque screenshots, auto NTP sync
-  - Page recall, launch recall
-  - Packages menu, user guide, show/hide delete, show/hide unsupported overlays
-  - Overlay and package versions
+- **Miscellaneous:**
+  - **Input:** launch combos, swipe to open, Home Shortcut, stick navigation, button and touch haptics, hold duration
+  - **Menu:** user guide, Inline Packages, Root Package First, Page Swap, Single Page, show hidden, show delete, show unsupported overlays, right side mode
+  - **Features:** opaque screenshots, NTP sync for downloads, Master Volume (both, handheld or docked)
 
 Overlays and packages can each get their own launch combo in their settings menu (`Y`).
 
@@ -221,12 +221,14 @@ sdmc:/
 │       └── audio_mastervolume/         ← audio master volume patches (optional)
 ├── switch/
 │   ├── .overlays/
-│   │   └── ovlmenu.ovl                 ← Ultrahand Overlay
+│   │   ├── ovlmenu.ovl                 ← Ultrahand Overlay
+│   │   └── lang/                       ← optional: <language>.json for the overlay names
 │   ├── .packages/
 │   │   ├── package.ini                 ← starter package (made on the first launch)
 │   │   ├── config.ini                  ← starter package state
-│   │   ├── boot_package.ini            ← optional: runs every time the overlay starts
+│   │   ├── boot_package.ini            ← optional: [on-boot] runs once per console boot, [boot] when Ultrahand opens
 │   │   ├── exit_package.ini            ← optional: runs when the overlay closes
+│   │   ├── lang/                       ← optional: <language>.json for the root package and package names
 │   │   └── <YOUR_PACKAGE>/             ← installed packages (one folder each)
 │   │       ├── package.ini
 │   │       ├── boot_package.ini        ← optional
@@ -239,7 +241,7 @@ sdmc:/
 │               └── info.json           ← HB App Store info (if installed from the store)
 └── config/
     ├── nx-ovlloader/
-    │   ├── heap_size.bin               ← overlay heap size (4 / 6 / 8 MB)
+    │   ├── heap_size.bin               ← overlay heap size (4 / 6 / 8 / 10 MB)
     │   └── exit_flag.bin               ← exit request (deleted after use)
     ├── tesla/
     │   └── config.ini                  ← key combo copy for Tesla
@@ -253,7 +255,8 @@ sdmc:/
         ├── fuse.ini                    ← saved fuse data (deleted on reload)
         ├── RELEASE.ini                 ← latest release info (fetched when checking for updates)
         ├── cache/
-        │   └── animated.cache          ← where an animated wallpaper left off (picks up from there next time)
+        │   ├── animated.cache          ← where an animated wallpaper left off (picks up from there next time)
+        │   └── overlays.cache          ← overlay names and versions, so the list opens quickly
         ├── assets/
         │   ├── ppkantorski-1.rgba      ← UI artwork
         │   ├── ppkantorski-2.rgba
@@ -278,7 +281,7 @@ sdmc:/
         │   └── *.zip                   ← your own sound packs
         ├── themes/
         │   ├── ultra.ini               ← Ultra theme
-        │   ├── ultra-blue.ini          ← Ultra Blue theme
+        │   ├── classic.ini             ← Classic theme
         │   └── *.ini                   ← your own themes
         └── wallpapers/
             ├── *.rgba / *.png          ← your own still wallpapers (448×720 px)
@@ -311,7 +314,7 @@ export DEVKITPRO=/opt/devkitpro
 make
 ```
 
-The Makefile uses all available CPU cores on its own, so there's no need to pass `-j`. It targets C++26 and ARMv8-A, and the output is `ovlmenu.ovl`.
+The Makefile uses all available CPU cores on its own, so there's no need to pass `-j`. It targets C++23 and ARMv8-A, and the output is `ovlmenu.ovl`.
 
 ### 3. Package (optional)
 
