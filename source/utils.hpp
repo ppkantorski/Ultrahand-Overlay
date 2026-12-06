@@ -294,7 +294,9 @@ static constexpr SymbolPlaceholder symbolPlaceholders[] = {
     {"{REFRESH_SYMBOL}", ""},
     {"{WARNING_SYMBOL}", ""},
     {"{INFO_SYMBOL}", ""},
-    {"{DIVIDER_SYMBOL}", ""}
+    {"{DIVIDER_SYMBOL}", ""},
+    {"{VOLUME}", ""},       // the speaker (as sys-tune's volume sliders)
+    {"{BRIGHTNESS}", "☀"}    // the sun (U+2600)
 };
 
 // Replaces every symbol placeholder in source. True if anything was replaced.
@@ -532,7 +534,96 @@ std::string getLocalIpAddress(std::string* airplaneState = nullptr) {
     return std::string(ipStr);
 }
 
+// The system volume: the level the volume buttons and Quick Settings set (0-15 by default) of
+// the output in use (speaker, headphones, TV, USB, Bluetooth), as a percentage (0-100).
+// Not the master volume (getMasterVolumeLevel), a separate scale on top that only commands set.
+static bool readSystemVolume(AudioTarget& target, s32& level, s32& minLevel, s32& maxLevel) {
+    if (R_FAILED(audctlInitialize())) return false;
+    const bool ok = R_SUCCEEDED(audctlGetActiveOutputTarget(&target)) &&
+                    R_SUCCEEDED(audctlGetTargetVolume(&level, target)) &&
+                    R_SUCCEEDED(audctlGetTargetVolumeMin(&minLevel)) &&
+                    R_SUCCEEDED(audctlGetTargetVolumeMax(&maxLevel)) &&
+                    maxLevel > minLevel;
+    audctlExit();
+    return ok;
+}
+
+std::string getSystemVolumeLevel() {
+    AudioTarget target = AudioTarget_Invalid;
+    s32 level = 0, minLevel = 0, maxLevel = 0;
+    if (!readSystemVolume(target, level, minLevel, maxLevel)) return NULL_STR;
+    level = std::max(minLevel, std::min(level, maxLevel));
+    return ult::to_string(static_cast<int>(std::lround((level - minLevel) * 100.0 / (maxLevel - minLevel))));
+}
+
+// Sets the system volume from a percentage (0-100): the nearest level, on the output in use,
+// and saved to the system settings for that output (speaker, headphones, TV) as the volume
+// buttons do, so it is kept after a reboot. USB / Bluetooth: set only.
+static void setSystemVolumePercent(float percent) {
+    AudioTarget target = AudioTarget_Invalid;
+    s32 level = 0, minLevel = 0, maxLevel = 0;
+    if (!readSystemVolume(target, level, minLevel, maxLevel)) return;
+    percent = std::max(0.0f, std::min(percent, 100.0f));
+    const s32 newLevel = minLevel + static_cast<s32>(std::lround(percent * (maxLevel - minLevel) / 100.0f));
+
+    if (R_SUCCEEDED(audctlInitialize())) {
+        audctlSetTargetVolume(target, newLevel);
+        audctlExit();
+    }
+
+    SetSysAudioDevice device;
+    switch (target) {
+        case AudioTarget_Speaker:   device = SetSysAudioDevice_Console;   break;
+        case AudioTarget_Headphone: device = SetSysAudioDevice_Headphone; break;
+        case AudioTarget_Tv:        device = SetSysAudioDevice_Tv;        break;
+        default: return;
+    }
+    if (R_SUCCEEDED(setsysInitialize())) {
+        SetSysAudioVolume saved{};
+        if (R_SUCCEEDED(setsysGetAudioVolume(device, &saved)) && saved.volume != newLevel) {
+            saved.volume = static_cast<u8>(newLevel);
+            setsysSetAudioVolume(device, &saved);
+        }
+        setsysExit();
+    }
+}
+
+// Master Volume (ult::masterVolumeMode) set to mode: both, handheld or docked. Leaving Both, the
+// current master volume becomes the saved one (config.ini master_volume). Then the master volume
+// is put right for the output as it is now (held at 100%, or the saved one); the background poller
+// keeps it so (within 300 ms of a change of output).
+static void setMasterVolumeMode(u8 mode) {
+    const u8 old = ult::masterVolumeMode.load(std::memory_order_acquire);
+    if (R_SUCCEEDED(audctlInitialize())) {
+        float now = 1.0f;
+        if (R_SUCCEEDED(audctlGetSystemOutputMasterVolume(&now))) {
+            if (old == ult::MasterVolumeBoth && mode != ult::MasterVolumeBoth) {
+                const int pct = std::clamp(static_cast<int>(now * 100.0f + 0.5f), 0, 150);
+                ult::savedMasterVolume.store(pct, std::memory_order_release);
+                setIniFileValue(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, "master_volume", ult::to_string(pct));
+            }
+            const int saved = ult::savedMasterVolume.load(std::memory_order_acquire);
+            AudioTarget target = AudioTarget_Invalid;
+            if (saved >= 0 && R_SUCCEEDED(audctlGetActiveOutputTarget(&target)) && target != AudioTarget_Invalid) {
+                const float want = ult::masterVolumeHeld(mode, target == AudioTarget_Tv) ? 1.0f : saved / 100.0f;
+                if (now < want - 0.004f || now > want + 0.004f)
+                    audctlSetSystemOutputMasterVolume(want);
+            }
+        }
+        audctlExit();
+    }
+    ult::masterVolumeMode.store(mode, std::memory_order_release);
+    ult::masterVolumeResync();
+    setIniFileValue(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, "master_volume_mode",
+                    mode == ult::MasterVolumeHandheld ? "handheld" : mode == ult::MasterVolumeDocked ? "docked" : "both");
+}
+
 std::string getMasterVolumeLevel() {
+    // Master Volume set to Handheld or Docked: the saved one (it may be held at 100% just now)
+    if (ult::masterVolumeMode.load(std::memory_order_acquire) != ult::MasterVolumeBoth) {
+        const int saved = ult::savedMasterVolume.load(std::memory_order_acquire);
+        if (saved >= 0) return ult::to_string(saved);
+    }
     audctlInitialize();
     float currentVolume = 0.0f;
     Result rc = audctlGetSystemOutputMasterVolume(&currentVolume);
@@ -547,17 +638,24 @@ std::string getMasterVolumeLevel() {
 }
 
 std::string getBacklightLevel() {
-    lblInitialize();
+    Result rc = lblInitialize();
     float currentBrightness = 0.0f;
-    Result rc = lblGetCurrentBrightnessSetting(&currentBrightness);
-    lblExit();
+    if (R_SUCCEEDED(rc)) {
+        rc = lblGetCurrentBrightnessSetting(&currentBrightness);
+        lblExit();
+    }
     
     if (R_SUCCEEDED(rc)) {
         int brightnessPercentage = static_cast<int>(currentBrightness * 100.0f + 0.5f);
         return ult::to_string(brightnessPercentage);
     }
-    
-    return "100"; // Default to 100 if failed
+    #if USING_LOGGING_DIRECTIVE
+    if (!disableLogging)
+        { char e[16]; std::snprintf(e, sizeof(e), "%X", static_cast<unsigned>(rc)); logMessage(std::string("{backlight}: lbl read failed, rc 0x") + e); }
+    #endif
+    // null when it can't be read (as {volume}): a ;value= then keeps the saved value instead
+    // of showing 100%
+    return NULL_STR;
 }
 
 // Function to remove all empty command strings
@@ -581,54 +679,63 @@ void formatVersion(uint64_t packed_version, int shift1, int shift2, int shift3, 
 }
 
 
-const char* getMemoryType(uint64_t packed_version) {
-    switch (packed_version) {
-        case 0: return "Samsung_K4F6E304HB-MGCH_4 GB LPDDR4 3200 Mbps";
-        case 1: return "Hynix_H9HCNNNBPUMLHR-NLE_4 GB LPDDR4 3200 Mbps";
-        case 2: return "Micron_MT53B512M32D2NP-062 WT:C_4 GB LPDDR4 3200 Mbps";
-        case 3: return "Hynix_H9HCNNNBKMMLXR-NEE_4 GB LPDDR4X 4266 Mbps";
-        case 4: return "Samsung_K4FHE3D4HM-MGCH_6GB LPDDR4 3200 Mbps";
-        case 5: return "Hynix_H9HCNNNBKMMLXR-NEE_4 GB LPDDR4X 4266 Mbps";
-        case 6: return "Hynix_H9HCNNNBKMMLXR-NEE_4 GB LPDDR4X 4266 Mbps";
-        case 7: return "Samsung_K4FBE3D4HM-MGXX_8 GB LPDDR4 3200 Mbps";
-        case 8: return "Samsung_K4U6E3S4AM-MGCJ_4 GB LPDDR4X 3733 Mbps";
-        case 9: return "Samsung_K4UBE3D4AM-MGCJ_8 GB LPDDR4X 3733 Mbps";
-        case 10: return "Hynix_H9HCNNNBKMMLHR-NME_4 GB LPDDR4X 3733 Mbps";
-        case 11: return "Micron_MT53E512M32D2NP-046 WT:E_4 GB LPDDR4X 4266 Mbps";
-        case 12: return "Samsung_K4U6E3S4AM-MGCJ_4 GB LPDDR4X 3733 Mbps";
-        case 13: return "Samsung_K4UBE3D4AM-MGCJ_8 GB LPDDR4X 3733 Mbps";
-        case 14: return "Hynix_H9HCNNNBKMMLHR-NME_4 GB LPDDR4X 3733 Mbps";
-        case 15: return "Micron_MT53E512M32D2NP-046 WT:E_4 GB LPDDR4X 4266 Mbps";
-        case 17: return "Samsung_K4U6E3S4AA-MGCL_4 GB LPDDR4X 4266 Mbps";
-        case 18: return "Samsung_K4UBE3D4AA-MGCL_8 GB LPDDR4X 4266 Mbps";
-        case 19: return "Samsung_K4U6E3S4AA-MGCL_4 GB LPDDR4X 4266 Mbps";
-        case 20: return "Samsung_K4U6E3S4AB-MGCL_4 GB LPDDR4X 4266 Mbps";
-        case 21: return "Samsung_K4U6E3S4AB-MGCL_4 GB LPDDR4X 4266 Mbps";
-        case 22: return "Samsung_K4U6E3S4AB-MGCL_4 GB LPDDR4X 4266 Mbps";
-        case 23: return "Samsung_K4UBE3D4AA-MGCL_8 GB LPDDR4X 4266 Mbps";
-        case 24: return "Samsung_K4U6E3S4AA-MGCL_4 GB LPDDR4X 4266 Mbps";
-        case 25: return "Micron_MT53E512M32D2NP-046 WT:F_4 GB LPDDR4X 4266 Mbps";
-        case 26: return "Micron_MT53E512M32D2NP-046 WT:F_4 GB LPDDR4X 4266 Mbps";
-        case 27: return "Micron_MT53E512M32D2NP-046 WT:F_4 GB LPDDR4X 4266 Mbps";
-        case 28: return "Samsung_K4UBE3D4AA-MGCL_8 GB LPDDR4X 4266 Mbps";
-        case 29: return "Hynix_H54G46CYRBX267_4 GB LPDDR4X 4266 Mbps";
-        case 30: return "Hynix_H54G46CYRBX267_4 GB LPDDR4X 4266 Mbps";
-        case 31: return "Hynix_H54G46CYRBX267_4 GB LPDDR4X 4266 Mbps";
-        case 32: return "Micron_MT53E512M32D1NP-046 WT:B_4 GB LPDDR4X 4266 Mbps";
-        case 33: return "Micron_MT53E512M32D1NP-046 WT:B_4 GB LPDDR4X 4266 Mbps";
-        case 34: return "Micron_MT53E512M32D1NP-046 WT:B_4 GB LPDDR4X 4266 Mbps";
-
-        case 16: return "Hynix_NMEM-DIE (Copper)_null";
-        case 35: return "null_H54G46CYRBX267_null";
-        case 36: return "Magnesium_MT53E512M32D1NP-046 WT:B_null";
-        case 37: return "Samsung_K4FBE3D4HM-GHCL_null";
-        case 38: return "Samsung_K4FBE3D4HM-GFCL_null";
-        case 39: return "Samsung_K4FBE3D4HM-TFCL_null";
-        case 40: return "Samsung_K4FBE3D4HM-MGCJ_null";
-        case 41: return "Samsung_K4FBE3D4HM-THCL_null";
-        case 42: return "Samsung_K4FBE3D4HM-SGCL_null";
-        default: return "";
-    }
+// The RAM module from its id (spl config item 2): vendor, model and size, each an index into a
+// '\0'-separated list (no strings repeated, no pointer table). Unknown id: false.
+static bool getMemoryType(uint64_t packed_version, std::string& vendor, std::string& model, std::string& size) {
+    static constexpr char kVendors[] =
+        "Samsung\0"
+        "Hynix\0"
+        "Micron\0"
+        "null\0"
+        "Magnesium\0";
+    static constexpr char kModels[] =
+        "K4F6E304HB-MGCH\0"
+        "H9HCNNNBPUMLHR-NLE\0"
+        "MT53B512M32D2NP-062 WT:C\0"
+        "H9HCNNNBKMMLXR-NEE\0"
+        "K4FHE3D4HM-MGCH\0"
+        "K4FBE3D4HM-MGXX\0"
+        "K4U6E3S4AM-MGCJ\0"
+        "K4UBE3D4AM-MGCJ\0"
+        "H9HCNNNBKMMLHR-NME\0"
+        "MT53E512M32D2NP-046 WT:E\0"
+        "NMEM-DIE (Copper)\0"
+        "K4U6E3S4AA-MGCL\0"
+        "K4UBE3D4AA-MGCL\0"
+        "K4U6E3S4AB-MGCL\0"
+        "MT53E512M32D2NP-046 WT:F\0"
+        "H54G46CYRBX267\0"
+        "MT53E512M32D1NP-046 WT:B\0"
+        "K4FBE3D4HM-GHCL\0"
+        "K4FBE3D4HM-GFCL\0"
+        "K4FBE3D4HM-TFCL\0"
+        "K4FBE3D4HM-MGCJ\0"
+        "K4FBE3D4HM-THCL\0"
+        "K4FBE3D4HM-SGCL\0";
+    static constexpr char kSizes[] =
+        "4 GB LPDDR4 3200 Mbps\0"
+        "4 GB LPDDR4X 4266 Mbps\0"
+        "6GB LPDDR4 3200 Mbps\0"
+        "8 GB LPDDR4 3200 Mbps\0"
+        "4 GB LPDDR4X 3733 Mbps\0"
+        "8 GB LPDDR4X 3733 Mbps\0"
+        "null\0"
+        "8 GB LPDDR4X 4266 Mbps\0";
+    static constexpr u8 kTypes[][3] = {
+        {0,0,0}, {1,1,0}, {2,2,0}, {1,3,1}, {0,4,2}, {1,3,1}, {1,3,1}, {0,5,3},
+        {0,6,4}, {0,7,5}, {1,8,4}, {2,9,1}, {0,6,4}, {0,7,5}, {1,8,4}, {2,9,1},
+        {1,10,6}, {0,11,1}, {0,12,7}, {0,11,1}, {0,13,1}, {0,13,1}, {0,13,1}, {0,12,7},
+        {0,11,1}, {2,14,1}, {2,14,1}, {2,14,1}, {0,12,7}, {1,15,1}, {1,15,1}, {1,15,1},
+        {2,16,1}, {2,16,1}, {2,16,1}, {3,15,6}, {4,16,6}, {0,17,6}, {0,18,6}, {0,19,6},
+        {0,20,6}, {0,21,6}, {0,22,6}
+    };
+    if (packed_version >= sizeof(kTypes) / sizeof(kTypes[0])) return false;
+    const auto nth = [](const char* list, u8 n) { while (n--) list += strlen(list) + 1; return list; };
+    const u8* type = kTypes[packed_version];
+    vendor = nth(kVendors, type[0]);
+    model  = nth(kModels, type[1]);
+    size   = nth(kSizes, type[2]);
+    return true;
 }
 
 
@@ -685,14 +792,7 @@ const char* getStorageInfo(const std::string& storageType) {
 void unpackDeviceInfo() {
     u64 packed_version;
     splGetConfig((SplConfigItem)2, &packed_version);
-    const std::string memoryType = getMemoryType(packed_version);
-    
-    if (!memoryType.empty()) {
-        const std::vector<std::string> memoryData = splitString(memoryType, "_");
-        if (memoryData.size() > 0) memoryVendor = memoryData[0];
-        if (memoryData.size() > 1) memoryModel = memoryData[1];
-        if (memoryData.size() > 2) memorySize = memoryData[2];
-    }
+    getMemoryType(packed_version, memoryVendor, memoryModel, memorySize);   // unknown: left as they are
     splGetConfig((SplConfigItem)65000, &packed_version);
     
     // Format AMS version
@@ -3178,6 +3278,7 @@ void updateGeneralPlaceholders() {
         "{local_ip}",
         "{airplane_state}",
         "{volume}",
+        "{master_volume}",
         "{backlight}"
     };
     std::string airplaneState;
@@ -3203,6 +3304,7 @@ void updateGeneralPlaceholders() {
         getBuildIdAsString(),
         std::move(localIp),
         std::move(airplaneState),
+        getSystemVolumeLevel(),
         getMasterVolumeLevel(),
         getBacklightLevel()
     };
@@ -4023,8 +4125,8 @@ bool interpretAndExecuteCommands(std::vector<std::vector<std::string>>&& command
             continue;
         }
 
-        // Use string_view to avoid copying command name
-        const std::string_view commandName = cmd[0];
+        // Use string_view to avoid copying command name (taken again after the placeholders)
+        std::string_view commandName = cmd[0];
 
         // Handle control flow commands
         if (commandName == "try:") {
@@ -4093,6 +4195,10 @@ bool interpretAndExecuteCommands(std::vector<std::vector<std::string>>&& command
         
         if (hasPlaceholders) {
             applyPlaceholderReplacements(cmd, hexPath, iniPath, listString, listPath, jsonString, jsonPath, packagePath);
+            // The name may have been a placeholder too ({if_==(...,delete,pass)}), and a longer
+            // result moves the text: the view above would point at the old buffer
+            if (cmd.empty()) continue;
+            commandName = cmd[0];
         }
 
         #if USING_LOGGING_DIRECTIVE
@@ -5057,7 +5163,14 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
             }
             if (cmdSize >= 2 && commandName == "backlight") {
                 std::string togglePattern = getUnquoted(cmd, 1);
-                lblInitialize();
+                const Result initRc = lblInitialize();
+                if (R_FAILED(initRc)) {
+                    #if USING_LOGGING_DIRECTIVE
+                    if (!disableLogging)
+                        { char e[16]; std::snprintf(e, sizeof(e), "%X", static_cast<unsigned>(initRc)); logMessage(std::string("backlight: lbl unavailable, rc 0x") + e); }
+                    #endif
+                    return;
+                }
                 if (togglePattern == "auto") {
                     if (cmdSize >= 3) {
                         togglePattern = cmd[2];
@@ -5071,7 +5184,12 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                 } else if (togglePattern == OFF_STR) {
                     lblSwitchBacklightOff(0);
                 } else if (isValidNumber(togglePattern)) {
-                    lblSetCurrentBrightnessSetting(ult::stof(togglePattern) / 100.0f);
+                    const Result rc = lblSetCurrentBrightnessSetting(
+                        std::clamp(ult::stof(togglePattern), 0.0f, 100.0f) / 100.0f);
+                    #if USING_LOGGING_DIRECTIVE
+                    if (R_FAILED(rc) && !disableLogging)
+                        { char e[16]; std::snprintf(e, sizeof(e), "%X", static_cast<unsigned>(rc)); logMessage(std::string("backlight: set failed, rc 0x") + e); }
+                    #endif
                 }
                 lblExit();
                 return;
@@ -5307,6 +5425,40 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
             
         case 'm':
             if (runCheckCommand(commandName, cmd, packagePath, false)) return;
+            // master_volume <0-150>: the master volume, a scale on top of the system volume
+            // (what "volume" set before 2.6.5)
+            if (commandName == "master_volume") {
+                if (cmdSize >= 2) {
+                    const std::string volumeInput = getUnquoted(cmd, 1);
+                    if (isValidNumber(volumeInput)) {
+                        const float volumePercentage = ult::stof(volumeInput);
+                        if (volumePercentage < 0.0f || volumePercentage > 150.0f)
+                            return;
+                        // Master Volume set to Handheld or Docked: saved (config.ini, when it changes),
+                        // and not set while held at 100% (set when the output changes)
+                        const u8 mode = ult::masterVolumeMode.load(std::memory_order_acquire);
+                        const bool keep = mode != ult::MasterVolumeBoth;
+                        if (keep) {
+                            const int pct = static_cast<int>(volumePercentage);
+                            if (ult::savedMasterVolume.exchange(pct, std::memory_order_acq_rel) != pct)
+                                setIniFileValue(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, "master_volume", ult::to_string(pct));
+                        }
+                        if (R_SUCCEEDED(audctlInitialize())) {
+                            AudioTarget target = AudioTarget_Invalid;
+                            if (!keep || R_FAILED(audctlGetActiveOutputTarget(&target)) ||
+                                !ult::masterVolumeHeld(mode, target == AudioTarget_Tv))
+                                audctlSetSystemOutputMasterVolume(volumePercentage / 100.0f);
+                            audctlExit();
+                        }
+                    }
+                } else {
+                    #if USING_LOGGING_DIRECTIVE
+                    if (!disableLogging)
+                        logMessage("Master volume command missing required argument.");
+                    #endif
+                }
+                return;
+            }
             if (commandName == "mkdir" || commandName == "make") {
                 handleMakeDirCommand(cmd, packagePath);
                 return;
@@ -5784,23 +5936,12 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
             break;
             
         case 'v':
+            // volume <0-100>: the system volume (the volume buttons' / Quick Settings' level)
             if (commandName == "volume") {
                 if (cmdSize >= 2) {
                     const std::string volumeInput = getUnquoted(cmd, 1);
-                    
-                    if (isValidNumber(volumeInput)) {
-                        const float volumePercentage = ult::stof(volumeInput);
-                        
-                        if (volumePercentage < 0.0f || volumePercentage > 150.0f) {
-                            return;
-                        }
-                        
-                        const float masterVolume = volumePercentage / 100.0f;
-                        
-                        audctlInitialize();
-                        audctlSetSystemOutputMasterVolume(masterVolume);
-                        audctlExit();
-                    }
+                    if (isValidNumber(volumeInput))
+                        setSystemVolumePercent(ult::stof(volumeInput));
                 } else {
                     #if USING_LOGGING_DIRECTIVE
                     if (!disableLogging)
@@ -6154,6 +6295,46 @@ inline bool evaluateMenuCondition(std::string condition, const std::string& pack
         return negate ^ (value == expected);
     }
     return negate ^ false;
+}
+
+// Resolves a ;value= text (a track bar's starting value) the way a command line at its place in
+// the section is resolved: general placeholders ({backlight}, {volume}, ...), the file / source
+// placeholders ({ini_file(...)}, {json_file(...)}, {hex_file(...)}, {list(...)}, ...) with the
+// ini_file / json_file / hex_file / list / list_file / json lines above it (the first `count` of
+// the section's lines: those before the ;value= line; the last of each kind counts, as for a
+// command), and
+// {math(...)}, {if_...(...)}, nested. Only those lines are taken from the section: nothing runs.
+// The general placeholders come from generalPlaceholders as the menu build refreshed them (as for
+// ;toggle_state_condition=): filled in first, so nothing here refreshes them again (no service
+// calls, and the map is only read, never rewritten, while the interpreter thread may use it).
+// Returns the resolved text ("" if it didn't resolve).
+inline std::string resolveMenuValue(const std::string& expr,
+                                    const std::vector<std::vector<std::string>>& sectionCommands,
+                                    size_t count, const std::string& packagePath) {
+    std::vector<std::vector<std::string>> cmds;
+    count = std::min(count, sectionCommands.size());
+    for (size_t i = 0; i < count; ++i) {
+        const auto& c = sectionCommands[i];
+        if (c.empty()) continue;
+        const std::string& n = c[0];
+        if (n == "erista:" || n == "mariko:" ||
+            (c.size() >= 2 && (n == LIST_STR || n == LIST_FILE_STR || n == JSON_STR ||
+                               n == JSON_FILE_STR || n == INI_FILE_STR || n == HEX_FILE_STR)))
+            cmds.push_back(c);
+    }
+    cmds.push_back({"value", expr});
+    for (auto& c : cmds)
+        for (auto& arg : c)
+            replacePlaceholdersInArg(arg, generalPlaceholders);
+    applyPlaceholderReplacementsToCommands(cmds, packagePath);
+    // Every line taken above is used up there (and left out), so only the value line can be
+    // left: none when it was under the other model's erista: / mariko:
+    if (cmds.empty() || cmds.back().size() < 2) return {};
+    std::string out = std::move(cmds.back()[1]);
+    removeQuotes(out);
+    trim(out);
+    if (out == NULL_STR || out.find('{') != std::string::npos) out.clear();
+    return out;
 }
 
 

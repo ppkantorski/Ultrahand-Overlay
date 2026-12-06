@@ -60,6 +60,13 @@ static std::string nextToggleState;
 static std::string mainMenuLeftItem;  // cursor for the left tab (overlays or packages)
 static std::string mainMenuRightItem; // cursor for the right tab
 static float mainMenuLeftOffset = -1.0f, mainMenuRightOffset = -1.0f;   // their scroll positions
+
+// An overlay / package's settings: its item ([0]), then where the cursor goes if that's gone from
+// its list on the way back (hidden or unhidden): the first still listed of the item above it in its
+// list, the one below, that list's Hidden tab. Set by the settings key, taken by
+// SettingsMenu::swapBackToMain.
+static std::vector<std::string> settingsReturnFallbacks;
+static std::vector<std::string> jumpItemFallbacks;   // for the next main menu built
 // Per-nesting-level page cursors for PackageMenu: .first = left page, .second = right page
 static std::vector<std::pair<std::string,std::string>> pkgPageCursors;
 // Matching scroll positions in whole pixels, two per nesting level (left, right page);
@@ -160,6 +167,9 @@ constexpr std::string_view STEPS_PATTERN = ";steps=";
 constexpr std::string_view UNITS_PATTERN = ";units=";
 constexpr std::string_view UNLOCKED_PATTERN = ";unlocked=";
 constexpr std::string_view ON_EVERY_TICK_PATTERN = ";on_every_tick=";
+constexpr std::string_view VALUE_PATTERN = ";value=";   // a track bar's starting value (placeholders)
+constexpr std::string_view ICON_PATTERN = ";icon=";     // a track bar's icon (a glyph or a symbol placeholder)
+constexpr std::string_view SHOW_LABEL_PATTERN = ";show_label=";   // false: a track bar without label / value
 
 
 constexpr size_t SYSTEM_PATTERN_LEN = SYSTEM_PATTERN.size();
@@ -203,6 +213,8 @@ constexpr size_t UNITS_PATTERN_LEN = UNITS_PATTERN.size();
 constexpr size_t STEPS_PATTERN_LEN = STEPS_PATTERN.size();
 constexpr size_t UNLOCKED_PATTERN_LEN = UNLOCKED_PATTERN.size();
 constexpr size_t ON_EVERY_TICK_PATTERN_LEN = ON_EVERY_TICK_PATTERN.size();
+constexpr size_t VALUE_PATTERN_LEN = VALUE_PATTERN.size();
+constexpr size_t ICON_PATTERN_LEN = ICON_PATTERN.size();
 static const size_t TRUE_STR_LEN = TRUE_STR.length();
 static const size_t FALSE_STR_LEN = FALSE_STR.length();
 
@@ -225,7 +237,115 @@ static std::string lastMenuMode;
 
 static std::string lastKeyName;
 static bool hideUserGuide = false;
-static bool hidePackages = false;
+// Main menu pages (Settings > Menu): Single Page (only the first page: the overlays, or the packages
+// with Page Swap), Inline Packages (the packages under the overlays; the second page holds the root
+// package's commands), Root Package First (its commands above the packages; locked while inline)
+static bool useSinglePage = false;
+static bool useInlinePackages = false;
+static bool useRootPackageFirst = false;
+static bool singlePageReturn = false;   // Single Page: a launched / restored package picked the page to return to
+
+// A folder in the packages folder that isn't a package: a "." one, or "lang" (the root package's
+// translations)
+static bool isNotPackageFolder(const char* name) {
+    return name[0] == '.' || strcmp(name, "lang") == 0;
+}
+
+// An overlay's / package's item text: the star when starred, its name, then "?" and its id (the
+// overlay's file, the package's folder; the tag isn't drawn)
+[[gnu::noinline]] static std::string listItemText(bool starred, const std::string& name, const std::string& id) {
+    std::string text;
+    text.reserve((starred ? STAR_SYMBOL.size() + 2 : 0) + name.size() + 1 + id.size());
+    if (starred) {
+        text = STAR_SYMBOL;
+        text += "  ";
+    }
+    text += name;
+    text += '?';
+    text += id;
+    return text;
+}
+
+// A package besides the root one is installed (stops at the first)
+static bool hasInstalledPackages() {
+    DIR* dir = opendir(PACKAGE_PATH.c_str());
+    if (!dir) return false;
+    bool found = false;
+    while (const dirent* entry = readdir(dir)) {
+        if (entry->d_type == DT_DIR && !isNotPackageFolder(entry->d_name)) { found = true; break; }
+    }
+    closedir(dir);
+    return found;
+}
+
+// The package whose lang/<language>.json is in the translation cache (empty: none)
+static std::string translatedPackagePath;
+static std::string packageLangCode;   // Ultrahand's language (read once; cleared when it changes)
+
+// lang/<language>.json in the packages and overlays folders, read once (no folder: empty, no cost):
+// the root package's items and the packages' names, and the overlays' names. Never "Ultrahand",
+// the logo.
+static std::unordered_map<std::string, std::string> rootTranslations, overlayTranslations;
+static bool listTranslationsRead = false;
+
+static void readListTranslations() {
+    if (listTranslationsRead) return;
+    listTranslationsRead = true;
+    if (packageLangCode.empty()) {
+        packageLangCode = parseValueFromIniSection(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, DEFAULT_LANG_STR);
+        if (packageLangCode.empty()) packageLangCode = "en";
+    }
+    for (auto* folder : {&PACKAGE_PATH, &OVERLAY_PATH}) {
+        const std::string jsonPath = *folder + "lang/" + packageLangCode + ".json";
+        auto& translations = (folder == &PACKAGE_PATH) ? rootTranslations : overlayTranslations;
+        if (isFile(jsonPath) && parseJsonToMap(jsonPath, translations))
+            translations.erase(CAPITAL_ULTRAHAND_PROJECT_NAME);
+    }
+}
+
+// A package's or overlay's name as listed (read after readListTranslations)
+static const std::string& listName(const std::unordered_map<std::string, std::string>& translations, const std::string& name) {
+    if (translations.empty()) return name;
+    const auto it = translations.find(name);
+    return (it != translations.end()) ? it->second : name;
+}
+
+// Puts the package's lang/<language>.json in the translation cache in place of what's there (no
+// file: empty). Nothing is read when that package's is already in. The cache translates all that's
+// drawn, so the root package's (PACKAGE_PATH) is in only while its own items are built on the main
+// menu (they keep their translated text) and on the pages its items open; never on the main menu
+// itself, where the overlays, the packages and Ultrahand's own text stay as they are.
+static void loadPackageTranslations(const std::string& packagePath) {
+    if (translatedPackagePath == packagePath) return;
+    translatedPackagePath = packagePath;
+
+    readListTranslations();   // (the language too)
+    const bool isRoot = (packagePath == PACKAGE_PATH);
+    const std::string jsonPath = isRoot ? std::string() : packagePath + "lang/" + packageLangCode + ".json";
+
+    std::unique_lock<std::shared_mutex> writeLock(tsl::gfx::s_translationCacheMutex);
+    ult::clearTranslationCache();
+    if (isRoot) {
+        ult::translationCache = rootTranslations;   // kept: the main menu builds the root's items each time
+    } else if (isFile(jsonPath) && ult::loadTranslationsFromJSON(jsonPath)) {
+        ult::translationCache.erase(CAPITAL_ULTRAHAND_PROJECT_NAME);   // the logo stays
+    }
+}
+
+[[gnu::noinline]] static void clearPackageTranslations() {
+    translatedPackagePath.clear();
+    std::unique_lock<std::shared_mutex> writeLock(tsl::gfx::s_translationCacheMutex);
+    ult::clearTranslationCache();
+}
+
+static void unloadPackageTranslations() {
+    if (!translatedPackagePath.empty()) clearPackageTranslations();
+}
+
+// A page opened from a root package item: the root package's translations
+static void loadRootTranslationsFor(const std::string& packagePath) {
+    if (packagePath == PACKAGE_PATH) loadPackageTranslations(PACKAGE_PATH);
+}
 bool toPackages = false;
 static bool hideDelete = false;
 static bool hideUnsupported = false;
@@ -334,6 +454,36 @@ std::string getValueOrDefault(const Map& data, const std::string& key, const std
     clearHexSumCache();
 }
 
+
+// A track bar's resolved ;value= (resolveMenuValue): it starts there instead of at its saved
+// value. trackbar / step_trackbar: a number (decimals rounded), clamped to the bar's range, the
+// nearest step. named_step_trackbar (names): a step's name, else its number (0 = the first).
+// Anything else (or nothing written): unchanged.
+static void applyTrackbarValue(tsl::elm::TrackBarV2* bar, const std::string& text,
+                               const std::vector<std::string>* names = nullptr) {
+    if (text.empty()) return;
+    if (names) {
+        if (names->empty()) return;
+        const auto found = std::find(names->begin(), names->end(), text);
+        if (found != names->end())
+            bar->setValueAndIndex(static_cast<s16>(found - names->begin()));
+        else if (isValidNumber(text))
+            bar->setValueAndIndex(static_cast<s16>(ult::stoi(text)));
+        return;
+    }
+    char* end = nullptr;
+    const double v = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || *end != '\0' || !std::isfinite(v)) return;
+    bar->setValueAndIndex(static_cast<s16>(std::lround(std::max(-32768.0, std::min(32767.0, v)))));
+}
+
+inline bool parseBoolFlag(const std::string& name, std::string_view pattern, bool& out);
+
+// ;icon= / ;show_label= on a track bar (all three modes); nothing set: as before
+static void styleTrackbar(tsl::elm::TrackBarV2* bar, const std::string& icon, bool showLabel) {
+    if (!icon.empty()) bar->setIcon(icon);
+    if (!showLabel) bar->setShowLabel(false);
+}
 
 inline bool parseBoolFlag(const std::string& name, std::string_view pattern, bool& out) {
     const size_t len = pattern.size();
@@ -1021,7 +1171,8 @@ private:
     }
 
     // Clean System INIs: removes overlays.ini and packages.ini entries for overlays and packages
-    // that are no longer installed, and config.ini keys that are no longer used.
+    // that are no longer installed (or aren't ones: a packages folder's "lang"), their keys that are
+    // no longer used, and config.ini keys that are no longer used.
     [[gnu::noinline]]
     static void cleanStaleIniEntries() {
         // Old config.ini keys (haptic_feedback stays for now: older overlays still read it, and
@@ -1052,7 +1203,11 @@ private:
             bool changed = false;
             for (auto it = ini.begin(); it != ini.end();) {
                 const std::string path = dir + it->first;
-                if (it->first.empty() || (packages ? isDirectory(path) : isFile(path))) {
+                if (it->first.empty() ||
+                    (packages ? (isDirectory(path) && !isNotPackageFolder(it->first.c_str())) : isFile(path))) {
+                    // custom_name / custom_version: replaced by the lang folders
+                    if (it->second.erase("custom_name") + it->second.erase("custom_version"))
+                        changed = true;
                     ++it;
                 } else {
                     it = ini.erase(it);
@@ -1110,8 +1265,28 @@ private:
         }
     }
 
-    void addListItem(tsl::elm::List* list, const std::string& title, const std::string& value, const char* targetMenuStr) {
-        auto* listItem = new tsl::elm::ListItem(title);
+    // UI settings' Wallpaper row: its value in the off text colour while off (the dots) or under the
+    // frosted glass. Decided as it's drawn: Frosted Glass can be switched on its own page while this
+    // one waits below, and nothing rebuilds it on the way back. Only a change sets the colour.
+    class WallpaperValueListItem : public tsl::elm::ListItem {
+    public:
+        using tsl::elm::ListItem::ListItem;
+        void draw(tsl::gfx::Renderer* renderer) override {
+            const bool off = useFrostedGlass || this->getValue() == OPTION_SYMBOL;
+            if (off != m_off || !m_set) {
+                m_off = off;
+                m_set = true;
+                if (off) this->setValueColor(tsl::offTextColor);
+                else     this->clearValueColor();
+            }
+            tsl::elm::ListItem::draw(renderer);
+        }
+    private:
+        bool m_off = false, m_set = false;
+    };
+
+    tsl::elm::ListItem* addListItem(tsl::elm::List* list, const std::string& title, const std::string& value, const char* targetMenuStr) {
+        auto* listItem = !strcmp(targetMenuStr, "wallpaperMenu") ? new WallpaperValueListItem(title) : new tsl::elm::ListItem(title);
         listItem->setValue(value);
         listItem->setClickListener([listItem, targetMenu = std::string(targetMenuStr)](uint64_t keys) {
             if (runningInterpreter.load(acquire))
@@ -1139,6 +1314,7 @@ private:
             return false;
         });
         list->addItem(listItem);
+        return listItem;
     }
     
     template<typename Container>
@@ -1302,6 +1478,12 @@ private:
 
     // Creates a toggle bound to `state` and the INI key `iniKeyStr`. The key is always a
     // literal, so taking const char* builds the std::string here instead of at every caller.
+    // Theme settings: Dynamic Logo's toggle while that page is up (shown locked under Uniform Logo). Set
+    // when the row is made, cleared when the page is built again.
+    static inline tsl::elm::ToggleListItem* s_dynamicLogoItem = nullptr;
+    // Menu settings: Root Package First's toggle while that page is up (shown locked under Inline Packages)
+    static inline tsl::elm::ToggleListItem* s_rootPackageFirstItem = nullptr;
+
     void createToggleListItem(tsl::elm::List* list, const std::string& title, bool& state, const char* iniKeyStr,
                               const bool invertLogic = false, const bool useReloadMenu = false, const bool useReloadMenu2 = false, const bool isMini = true) {
 
@@ -1310,6 +1492,16 @@ private:
         auto* toggleListItem = isHaptics
             ? new HapticsToggleListItem(title, state, isTouchHaptics)
             : new tsl::elm::ToggleListItem(title, invertLogic ? !state : state, ON, OFF, isMini);
+        // Shown locked (the locked circle colour) while another setting overrides them; they still
+        // switch, and keep their own value: Dynamic Logo under Uniform Logo, Root Package First
+        // under Inline Packages (nothing to order then)
+        if (!strcmp(iniKeyStr, "dynamic_logo")) {
+            s_dynamicLogoItem = toggleListItem;
+            toggleListItem->setLockedLook(useUniformLogo);
+        } else if (!strcmp(iniKeyStr, "root_package_first")) {
+            s_rootPackageFirstItem = toggleListItem;
+            toggleListItem->setLockedLook(useInlinePackages);
+        }
         toggleListItem->setStateChangedListener([&state, iniKey = std::string(iniKeyStr), invertLogic, useReloadMenu, useReloadMenu2, listItem = toggleListItem, firstState = std::optional<bool>()](bool newState) mutable {
             tsl::Overlay::get()->getCurrentGui()->requestFocus(listItem, tsl::FocusDirection::None);
             
@@ -1345,6 +1537,10 @@ private:
                 } else {
                     Audio::exit();
                 }
+            } else if (iniKey == "inline_packages") {
+                if (s_rootPackageFirstItem) s_rootPackageFirstItem->setLockedLook(actualState);
+            } else if (iniKey == "uniform_logo") {
+                if (s_dynamicLogoItem) s_dynamicLogoItem->setLockedLook(actualState);
             } else if (iniKey == "clean_version_labels") {
                 returnJumpItemValue = cleanVersionLabel(returnJumpItemValue);
             } else if (iniKey == "hide_overlay_versions" || iniKey == "hide_package_versions") {
@@ -1720,7 +1916,7 @@ public:
             addListItem(list, SOUNDS, currentSounds, "soundsMenu");
 
             if (!limitedMemory) {   // not on 4 MB heaps: no wallpaper, and glass never runs there
-                addListItem(list, WALLPAPER, currentWallpaper, "wallpaperMenu");
+                addListItem(list, WALLPAPER, currentWallpaper, "wallpaperMenu");   // (its value colour: see WallpaperValueListItem)
                 addListItem(list, FROSTED_GLASS, DROPDOWN_SYMBOL, "glassMenu");
             }
             addListItem(list, WIDGET, DROPDOWN_SYMBOL, "widgetMenu");
@@ -1780,6 +1976,11 @@ public:
                     if (triggerClick && tsl::elm::s_currentScrollVelocity <= 1.0f && tsl::elm::s_currentScrollVelocity >= -1.0f) {
                         triggerClick = false;
                         setUltrahandConfig(DEFAULT_LANG_STR, defaultLangMode);
+                        unloadPackageTranslations();   // a package's: read again in the new language
+                        packageLangCode.clear();
+                        rootTranslations.clear();
+                        overlayTranslations.clear();
+                        listTranslationsRead = false;
                         reloadMenu = reloadMenu2 = true;
                         parseLanguage(langFile);
                         if (skipLang && defaultLangMode == "en") reinitializeLangVars();
@@ -2625,7 +2826,7 @@ public:
                 auto it = ultrahandSection.find("hold_duration");
                 const u32 storedMs = (it != ultrahandSection.end() && !it->second.empty())
                     ? static_cast<u32>(std::max(500, std::min(ult::stoi(it->second), 5000)))
-                    : 3000u;
+                    : 2000u;
                 holdDurationMs = storedMs;
                 const u8 progress = static_cast<u8>(std::min((storedMs / 500u) - 1u, 9u));
                 holdDurationTrackbar->setProgress(progress);
@@ -2637,8 +2838,10 @@ public:
                 { &USER_GUIDE, &hideUserGuide, "hide_user_guide", false, kInvert | kReloadMenu | kReloadMenu2 },
             };
             static const ToggleRow kMenu[] = {
+                { &INLINE_PACKAGES,    &useInlinePackages,   "inline_packages",    false, kReloadMenu | kReloadMenu2 },
+                { &ROOT_PACKAGE_FIRST, &useRootPackageFirst, "root_package_first", false, kReloadMenu | kReloadMenu2 },
                 { &PAGE_SWAP,     &usePageSwap,  "page_swap",     false, kReloadMenu },
-                { &PACKAGES_MENU, &hidePackages, "hide_packages", false, kInvert | kReloadMenu | kReloadMenu2 },
+                { &SINGLE_PAGE,   &useSinglePage, "single_page",  false, kReloadMenu | kReloadMenu2 },
                 { &SHOW_HIDDEN,   &hideHidden,   "hide_hidden",   false, kInvert | kReloadMenu },
                 { &SHOW_DELETE,   &hideDelete,   "hide_delete",   false, kInvert },
             };
@@ -2653,11 +2856,32 @@ public:
             addToggleRows(list, &ultrahandSection, kUserGuide);
             rightAlignmentState = useRightAlignment = getBoolValue("right_alignment"); // FALSE_STR default
             createToggleListItem(list, RIGHT_SIDE_MODE, useRightAlignment, "right_alignment");
+            s_rootPackageFirstItem = nullptr;
             addToggleRows(list, &ultrahandSection, kMenu);
             if (requiresLNY2) addToggleRows(list, &ultrahandSection, kUnsupported);
 
             addHeader(list, FEATURE_SETTINGS);
             addToggleRows(list, &ultrahandSection, kFeatures);
+            {
+                // Master Volume: A goes Both -> Docked -> Handheld -> Both (see setMasterVolumeMode)
+                static const std::string* const kMvLabel[] = { &BOTH, &HANDHELD, &DOCKED };   // by mode
+                auto* mvItem = new tsl::elm::ListItem(MASTER_VOLUME,
+                    *kMvLabel[ult::masterVolumeMode.load(std::memory_order_acquire) % 3], true);
+                mvItem->setClickListener([mvItem](uint64_t keys) {
+                    if (runningInterpreter.load(std::memory_order_acquire) ||
+                        !((keys & KEY_A) && !(keys & ~KEY_A & ALL_KEYS_MASK)))
+                        return false;
+                    static constexpr u8 kNext[] = { ult::MasterVolumeDocked, ult::MasterVolumeBoth, ult::MasterVolumeHandheld };
+                    const u8 mode = kNext[ult::masterVolumeMode.load(std::memory_order_acquire) % 3];
+                    setMasterVolumeMode(mode);
+                    mvItem->setValue(*kMvLabel[mode]);
+                    triggerRumbleClick.store(true, std::memory_order_release);
+                    triggerOnSound.store(true, std::memory_order_release);
+                    signalFeedback();
+                    return true;
+                });
+                list->addItem(mvItem);
+            }
 
         } else if (dropdownSelection == "themeSettingsMenu") {
             // Theme, right page (left page: the theme list, "themeMenu"). Only reached by
@@ -2686,6 +2910,7 @@ public:
                 { &PACKAGE_VERSIONS,      &usePackageVersions,      "package_versions",      true,  kReloadMenu },
             };
             addHeader(list, THEME_SETTINGS);
+            s_dynamicLogoItem = nullptr;
             addToggleRows(list, &ultrahandSection, kTheme);
 
             // Which versions are shown (and how), next to the colours they're shown in
@@ -3471,6 +3696,8 @@ public:
         jumpItemValue = rootVersion;
         jumpItemExactMatch.store(false, release);
         skipJumpReset.store(true, release);
+        jumpItemFallbacks = std::move(settingsReturnFallbacks);
+        settingsReturnFallbacks.clear();
 
         tsl::swapTo<MainMenu>(SwapDepth(popCount), lastMenuMode);
     }
@@ -3774,6 +4001,7 @@ public:
 
     virtual tsl::elm::Element* createUI() override {
         inScriptMenu = true;
+        loadRootTranslationsFor(filePath);
         std::string packageName = getNameFromPath(filePath);
         if (packageName == ".packages") packageName = ROOT_PACKAGE;
         else if (!packageRootLayerTitle.empty()) packageName = packageRootLayerTitle;
@@ -4616,6 +4844,7 @@ public:
     virtual tsl::elm::Element* createUI() override {
         //std::lock_guard<std::mutex> lock(transitionMutex);
         inSelectionMenu = true;
+        loadRootTranslationsFor(filePath);
         
     
         auto* list = new tsl::elm::List();
@@ -5819,6 +6048,10 @@ bool drawCommandsMenu(
         
         bool isSlot = false;
         bool skipVisibility = false;
+        std::string trackbarValue;   // ;value= as written (resolved when the track bar is made)
+        size_t trackbarValueAt = 0;  // its line's place in commands: the lines above it count
+        std::string trackbarIcon;    // ;icon= (symbol placeholders replaced)
+        bool trackbarShowLabel = true;   // ;show_label=
         bool toggleStateConditionSet = false;
         bool toggleStateConditionResult = false;
 
@@ -6121,6 +6354,7 @@ bool drawCommandsMenu(
                         // Branch on second character for faster pattern matching
                         switch (secondChar) {
                             case 's':
+                                if (parseBoolFlag(commandName, SHOW_LABEL_PATTERN, trackbarShowLabel)) continue;
                                 if (commandName.compare(0, SYSTEM_PATTERN_LEN, SYSTEM_PATTERN) == 0) {
                                     commandSystem = commandName.substr(SYSTEM_PATTERN_LEN);
                                     if (std::find(commandSystems.begin(), commandSystems.end(), commandSystem) == commandSystems.end())
@@ -6276,6 +6510,12 @@ bool drawCommandsMenu(
                                 break;
                                 
                             case 'i':
+                                if (commandName.compare(0, ICON_PATTERN_LEN, ICON_PATTERN) == 0) {
+                                    trackbarIcon = commandName.substr(ICON_PATTERN_LEN);
+                                    removeQuotes(trackbarIcon);
+                                    replaceSymbolPlaceholders(trackbarIcon);
+                                    continue;
+                                }
                                 if (commandName.compare(0, INFO_TEXT_COLOR_PATTERN_LEN, INFO_TEXT_COLOR_PATTERN) == 0) {
                                     tableInfoTextColor = commandName.substr(INFO_TEXT_COLOR_PATTERN_LEN);
                                     continue;
@@ -6319,6 +6559,18 @@ bool drawCommandsMenu(
                                 break;
                                 
                             case 'v':
+                                if (commandName.compare(0, VALUE_PATTERN_LEN, VALUE_PATTERN) == 0) {
+                                    // The rest of the line too: a placeholder with spaces was split
+                                    trackbarValue = commandName.substr(VALUE_PATTERN_LEN);
+                                    for (size_t j = 1; j < cmd.size(); ++j) {
+                                        trackbarValue += ' ';
+                                        trackbarValue += cmd[j];
+                                    }
+                                    // Like a command line at this spot: the ini_file / json_file /
+                                    // ... lines above it count, the ones below don't
+                                    trackbarValueAt = static_cast<size_t>(&cmd - commands.data());
+                                    continue;
+                                }
                                 if (commandName.compare(0, VISIBILITY_CONDITION_PATTERN_LEN, VISIBILITY_CONDITION_PATTERN) == 0) {
                                     std::string conditionStr = commandName.substr(VISIBILITY_CONDITION_PATTERN_LEN);
                                     appendConditionArgs(conditionStr, cmd);
@@ -6469,6 +6721,13 @@ bool drawCommandsMenu(
             }
             
             if (!skipSection && !skipSystem && !skipVisibility) { // for skipping the drawing of sections
+                // ;value= of a track bar (the three modes end in "trackbar"), resolved here: before
+                // the named-step loop below changes commands
+                std::string trackbarStart;
+                if (!trackbarValue.empty() && commandMode.size() >= 8 &&
+                    commandMode.compare(commandMode.size() - 8, 8, "trackbar") == 0)
+                    trackbarStart = resolveMenuValue(trackbarValue, commands, trackbarValueAt, packagePath);
+
                 if (commandMode == TABLE_STR) {
                     if (useHeaderIndent) {
                         tableColumnOffset = 164;
@@ -6499,6 +6758,8 @@ bool drawCommandsMenu(
                     // Create TrackBarV2 instance and configure it
                     auto trackBar = new tsl::elm::TrackBarV2(optionName, packagePath, minValue, maxValue, units,
                         interpretAndExecuteCommands, getSourceReplacement, commands, originalOptionName, false, false, -1, unlockedTrackbar, onEveryTick);
+                    applyTrackbarValue(trackBar, trackbarStart);
+                    styleTrackbar(trackBar, trackbarIcon, trackbarShowLabel);
                 
                     // Set the SCRIPT_KEY listener
                     trackBar->setScriptKeyListener([commands, keyName = originalOptionName, packagePath, lastPackageHeader, showWidget, trackBar]() {
@@ -6520,6 +6781,8 @@ bool drawCommandsMenu(
                     
                     auto stepTrackBar = new tsl::elm::StepTrackBarV2(optionName, packagePath, steps, minValue, maxValue, units,
                         interpretAndExecuteCommands, getSourceReplacement, commands, originalOptionName, false, unlockedTrackbar, onEveryTick);
+                    applyTrackbarValue(stepTrackBar, trackbarStart);
+                    styleTrackbar(stepTrackBar, trackbarIcon, trackbarShowLabel);
                     
                     // Set the SCRIPT_KEY listener
                     stepTrackBar->setScriptKeyListener([commands, keyName = originalOptionName, packagePath, lastPackageHeader, showWidget, stepTrackBar]() {
@@ -6613,6 +6876,8 @@ bool drawCommandsMenu(
                     // Create NamedStepTrackBarV2 instance and configure it
                     auto namedStepTrackBar = new tsl::elm::NamedStepTrackBarV2(optionName, packagePath, entryList,
                         interpretAndExecuteCommands, getSourceReplacement, commands, originalOptionName, unlockedTrackbar, onEveryTick);
+                    applyTrackbarValue(namedStepTrackBar, trackbarStart, &entryList);
+                    styleTrackbar(namedStepTrackBar, trackbarIcon, trackbarShowLabel);
                     
                     // Set the SCRIPT_KEY listener
                     namedStepTrackBar->setScriptKeyListener([commands, keyName = originalOptionName, packagePath, entryList=entryList, lastPackageHeader, showWidget, namedStepTrackBar]() {
@@ -7082,10 +7347,7 @@ public:
             tsl::clearGlyphCacheNow.store(true, release);
             clearMemory();
 
-            {
-                std::unique_lock<std::shared_mutex> writeLock(tsl::gfx::s_translationCacheMutex);
-                ult::clearTranslationCache();
-            }
+            clearPackageTranslations();
             
             packageRootLayerTitle.clear();
             packageRootLayerVersion.clear();
@@ -7128,6 +7390,7 @@ public:
      */
     virtual tsl::elm::Element* createUI() override {
         //std::lock_guard<std::mutex> lock(transitionMutex);
+        loadRootTranslationsFor(packagePath);
 
         if (dropdownSection.empty()){
             inPackageMenu = true;
@@ -7842,6 +8105,50 @@ private:
     bool useOverlayLaunchArgs = false;
     std::string hiddenMenuMode, dropdownSection;
     bool hiddenPage = false;   // this is a Hidden list
+    std::vector<std::pair<std::string, bool>> listNames;   // the overlay / package items and Hidden tabs in order (true: overlays)
+
+    // The settings key on listNames[index]: the items to land on if it's gone on the way back
+    void setSettingsReturnFallbacks(size_t index) {
+        settingsReturnFallbacks.clear();
+        settingsReturnFallbacks.push_back(listNames[index].first);
+        const bool overlays = listNames[index].second;
+        if (index > 0 && listNames[index - 1].second == overlays)
+            settingsReturnFallbacks.push_back(listNames[index - 1].first);
+        if (index + 1 < listNames.size() && listNames[index + 1].second == overlays)
+            settingsReturnFallbacks.push_back(listNames[index + 1].first);
+        std::string hiddenTab = hiddenTabName(overlays);
+        if (settingsReturnFallbacks.size() == 1 || settingsReturnFallbacks.back() != hiddenTab)
+            settingsReturnFallbacks.push_back(std::move(hiddenTab));
+    }
+
+    // Lands on the item ([0]) if it's still listed, found by its "?id" tag (its name or star may
+    // have changed), else on the first fallback that's listed; neither: the jump as set
+    void applyJumpFallbacks() {
+        const std::string* target = nullptr;
+        const std::string& self = jumpItemFallbacks.front();
+        const size_t tag = self.find('?');
+        if (tag != std::string::npos) {
+            for (const auto& item : listNames) {
+                const size_t itemTag = item.first.find('?');
+                if (itemTag != std::string::npos &&
+                    item.first.compare(itemTag, std::string::npos, self, tag, std::string::npos) == 0) {
+                    target = &item.first;
+                    break;
+                }
+            }
+        }
+        for (size_t i = 1; !target && i < jumpItemFallbacks.size(); ++i) {
+            for (const auto& item : listNames) {
+                if (item.first == jumpItemFallbacks[i]) { target = &item.first; break; }
+            }
+        }
+        if (target) {
+            jumpItemName = *target;
+            jumpItemValue.clear();
+            jumpItemExactMatch.store(true, std::memory_order_release);
+        }
+        jumpItemFallbacks.clear();
+    }
 
 
 public:
@@ -7929,23 +8236,26 @@ public:
         lastMenuMode = hiddenMenuMode;
         hiddenPage = !hiddenMenuMode.empty();
         
+        // Single Page shows the first page, but a return lands on its item's page (page switching
+        // stays off): back from an overlay -> the overlays; a launched / restored package already
+        // picked its page (singlePageReturn); back from a package -> toPackages below
         static bool hasInitialized = false;
         if (!hasInitialized) {
-            if (!inOverlay) {
-                currentMenu = usePageSwap ? PACKAGES_STR : OVERLAYS_STR;
+            if (!singlePageReturn) {
+                if (useSinglePage && (isComboReturnFrom ||
+                    (!lastOverlayFilename.empty() && lastOverlayFilename != "ovlmenu.ovl"))) {
+                    currentMenu = OVERLAYS_STR;
+                } else if (!inOverlay) {
+                    currentMenu = usePageSwap ? PACKAGES_STR : OVERLAYS_STR;
+                }
             }
             hasInitialized = true;
         }
 
-        // for handling package menu hiding
-        if (hidePackages) {
-            currentMenu = menuMode = OVERLAYS_STR;
-        }
-        
         if (toPackages) {
             setUltrahandConfig("to_packages", FALSE_STR);
             toPackages = false;
-            currentMenu = PACKAGES_STR;
+            currentMenu = useInlinePackages ? OVERLAYS_STR : PACKAGES_STR;   // inline: they're with the overlays
         }
     
         menuMode = !hiddenMenuMode.empty() ? hiddenMenuMode : currentMenu;
@@ -7954,14 +8264,29 @@ public:
         bool noClickableItems = false;
         
         if (menuMode == OVERLAYS_STR) {
-            noClickableItems = createOverlaysMenu(list);
+            // Inline Packages: the packages under the overlays (not in hidden mode or a dropdown).
+            // An empty section isn't drawn; with nothing at all (hidden included), the empty page.
+            const bool inlinePackages = useInlinePackages && !inHiddenMode.load(std::memory_order_acquire) &&
+                                        dropdownSection.empty();
+            const bool skipEmptyOverlays = inlinePackages && hasInstalledPackages();
+            noClickableItems = createOverlaysMenu(list, skipEmptyOverlays);
+            if (inlinePackages) {
+                if (addPackagesList(list)) {
+                    noClickableItems = false;
+                } else if (skipEmptyOverlays && noClickableItems) {
+                    addListHeader(list, true);
+                    addSelectionIsEmptyDrawer(list);
+                }
+            }
             STARTUP_MARK("overlay list");
         } else if (menuMode == PACKAGES_STR) {
             noClickableItems = createPackagesMenu(list);
             STARTUP_MARK("package list");
         }
     
-        auto* rootFrame = new tsl::elm::OverlayFrame(CAPITAL_ULTRAHAND_PROJECT_NAME, versionLabel, noClickableItems, hidePackages ? "" : menuMode+hiddenMenuMode+dropdownSection, "", "", "");
+        // The packages page's footer name: "Controls" when it holds only the root package's commands
+        packagesPageIsControls.store(useInlinePackages || !hasInstalledPackages(), std::memory_order_relaxed);
+        auto* rootFrame = new tsl::elm::OverlayFrame(CAPITAL_ULTRAHAND_PROJECT_NAME, versionLabel, noClickableItems, useSinglePage ? "" : menuMode+hiddenMenuMode+dropdownSection, "", "", "");
         STARTUP_MARK("frame + wallpaper");
     #if USING_LIVE_LOGGING_DIRECTIVE
         {
@@ -7975,6 +8300,7 @@ public:
         }
     #endif
         
+        if (!jumpItemFallbacks.empty()) applyJumpFallbacks();
         list->jumpToItem(jumpItemName, jumpItemValue, jumpItemExactMatch.load(acquire));
         
         rootFrame->setContent(list);
@@ -7982,9 +8308,15 @@ public:
     }
     
         
+    // The Hidden item's text, tagged with its list (the tag isn't drawn) so the cursor and page
+    // memory tell the overlays' from the packages' (both on one page with Inline Packages)
+    static std::string hiddenTabName(bool overlays) {
+        return HIDDEN + (overlays ? "?overlays" : "?packages");
+    }
+
     // The "Hidden" item at the end of the overlays / packages list: opens that list's hidden items.
     static void addHiddenTab(tsl::elm::List* list, bool overlays) {
-        tsl::elm::ListItem* listItem = new tsl::elm::ListItem(HIDDEN, DROPDOWN_SYMBOL);
+        tsl::elm::ListItem* listItem = new tsl::elm::ListItem(hiddenTabName(overlays), DROPDOWN_SYMBOL);
         listItem->setClickListener([overlays](uint64_t keys) {
             if (runningInterpreter.load(std::memory_order_acquire)) return false;
             if (simulatedMenu.load(std::memory_order_acquire)) {
@@ -8011,14 +8343,30 @@ public:
         list->addItem(listItem);
     }
 
-    bool createOverlaysMenu(tsl::elm::List* list) {
+    // "Overlays / Packages (or Hidden ...)  |  Settings  |  Favorite"
+    static void addListHeader(tsl::elm::List* list, bool overlays) {
+        const bool hidden = inHiddenMode.load(std::memory_order_acquire);
+        std::string text = overlays ? (hidden ? HIDDEN_OVERLAYS : OVERLAYS) : (hidden ? HIDDEN_PACKAGES : PACKAGES);
+        text += ' ';
+        text += DIVIDER_SYMBOL;
+        text += " \uE0E3 ";
+        text += SETTINGS;
+        text += ' ';
+        text += DIVIDER_SYMBOL;
+        text += " \uE0E2 ";
+        text += FAVORITE;
+        addHeader(list, text);
+    }
+
+    // skipIfEmpty (Inline Packages): nothing drawn when there's no overlay to list (the caller adds
+    // the header and the empty-page drawer if there's no package either)
+    bool createOverlaysMenu(tsl::elm::List* list, bool skipIfEmpty = false) {
         inOverlaysPage.store(true, std::memory_order_release);
         inPackagesPage.store(false, std::memory_order_release);
+        readListTranslations();
     
         bool noClickableItems = false;
 
-        addHeader(list, (!inHiddenMode.load(std::memory_order_acquire) ? OVERLAYS : HIDDEN_OVERLAYS)+" "+DIVIDER_SYMBOL+" \uE0E3 "+SETTINGS+" "+DIVIDER_SYMBOL+" \uE0E2 "+FAVORITE);
-        
         std::vector<std::string> overlayFiles = getFilesListByWildcards(OVERLAY_PATH+"*.ovl");
         
         if (!isFile(OVERLAYS_INI_FILEPATH)) {
@@ -8026,7 +8374,10 @@ public:
             if (createFile) fclose(createFile);
         }
     
-        if (overlayFiles.empty()) return true;
+        if (overlayFiles.empty()) {
+            if (!skipIfEmpty) addListHeader(list, true);
+            return true;
+        }
     
         std::set<std::string> overlaySet;
         bool drawHiddenTab = false;
@@ -8071,12 +8422,11 @@ public:
                     overlaySection[HIDE_STR] = FALSE_STR;
                     overlaySection[USE_LAUNCH_ARGS_STR] = FALSE_STR;
                     overlaySection[LAUNCH_ARGS_STR].clear();
-                    overlaySection["custom_name"].clear();
-                    overlaySection["custom_version"].clear();
                     overlaysNeedsUpdate = true;
     
                     // Build entry key with single allocation
-                    overlayEntryKey = "0020" + overlayName + ':' + overlayName + ':' + 
+                    const std::string& assignedName = listName(overlayTranslations, overlayName);
+                    overlayEntryKey = "0020" + assignedName + ':' + assignedName + ':' + 
                                       overlayVersion + ':' + overlayFileName + ':' + 
                                       (usingLibUltrahand ? '1' : '0') + ':' + 
                                       (supportsAMS110 ? '1' : '0') + ":0";
@@ -8099,11 +8449,8 @@ public:
                         
                         const std::string& priority = (it->second.find(PRIORITY_STR) != it->second.end()) ? formatPriorityString(it->second[PRIORITY_STR]) : "0020";
                         const std::string& starred = getValueOrDefault(it->second, STAR_STR, FALSE_STR);
-                        const std::string& customName = getValueOrDefault(it->second, "custom_name", "");
-                        const std::string& customVersion = getValueOrDefault(it->second, "custom_version", "");
-                        
-                        const std::string& assignedName = !customName.empty() ? customName : overlayName;
-                        const std::string& assignedVersion = !customVersion.empty() ? customVersion : overlayVersion;
+                        const std::string& assignedName = listName(overlayTranslations, overlayName);
+                        const std::string& assignedVersion = overlayVersion;
                         const bool forceAMS110Support = getValueOrDefault(it->second, "force_support", FALSE_STR) == TRUE_STR;
     
                         // Build entry key with single allocation
@@ -8127,10 +8474,14 @@ public:
         overlayFiles.clear();
         overlayFiles.shrink_to_fit();
         
+        const bool showHiddenTab = drawHiddenTab && !inHiddenMode.load(std::memory_order_acquire) && !hideHidden;
         if (overlaySet.empty()) {
-            addSelectionIsEmptyDrawer(list);
-            noClickableItems = true;
+            // Only hidden overlays: the header and the Hidden tab, no empty-page drawer
+            if (!skipIfEmpty || showHiddenTab) addListHeader(list, true);
+            if (!skipIfEmpty && !showHiddenTab) addSelectionIsEmptyDrawer(list);
+            noClickableItems = !showHiddenTab;
         } else {
+            addListHeader(list, true);
             // Pre-allocate string buffers for parsing loop
             std::string overlayFileName, overlayName, overlayVersion, newOverlayName, displayVersion;
             overlayFileName.reserve(64);
@@ -8141,20 +8492,6 @@ public:
             
 
             // Helper to build return name for overlays (defined before listItem)
-            auto buildOverlayReturnName = [](bool isStarred, const std::string& fileName, const std::string& displayName) -> std::string {
-                std::string name;
-                if (!isStarred) {
-                    name.reserve(STAR_SYMBOL.size() + 2 + displayName.size() + 1 + fileName.size());
-                    name = STAR_SYMBOL;
-                    name += "  ";
-                    name += displayName;
-                } else {
-                    name = displayName;
-                }
-                name += '?';
-                name += fileName;
-                return name;
-            };
 
 
             // Process overlay set and add to list
@@ -8198,18 +8535,7 @@ public:
                 // its header was read)
                 const std::string overlayFile = OVERLAY_PATH + overlayFileName;
                 
-                // Build newOverlayName with single allocation
-                newOverlayName.clear();
-                if (overlayStarred) {
-                    newOverlayName.reserve(STAR_SYMBOL.size() + 2 + overlayName.size() + 1 + overlayFileName.size());
-                    newOverlayName = STAR_SYMBOL;
-                    newOverlayName += "  ";
-                    newOverlayName += overlayName;
-                } else {
-                    newOverlayName = overlayName;
-                }
-                newOverlayName += '?';
-                newOverlayName += overlayFileName;
+                newOverlayName = listItemText(overlayStarred, overlayName, overlayFileName);
                 
                 const bool newStarred = !overlayStarred;
                 
@@ -8243,7 +8569,9 @@ public:
                     jumpItemExactMatch.store(true, std::memory_order_release);
                 }
                                 
-                listItem->setClickListener([overlayFile, newStarred, overlayFileName, overlayName, overlayVersion, displayVersion, requiresAMS110Handling, supportsAMS110, buildOverlayReturnName](s64 keys) {
+                const size_t listIndex = listNames.size();
+                listNames.emplace_back(newOverlayName, true);
+                listItem->setClickListener([this, listIndex, overlayFile, newStarred, overlayFileName, overlayName, overlayVersion, displayVersion, requiresAMS110Handling, supportsAMS110](s64 keys) {
                     if (runningInterpreter.load(std::memory_order_acquire)) return false;
                     
                     if (simulatedMenu.load(std::memory_order_acquire)) {
@@ -8302,7 +8630,7 @@ public:
                         }
                         
                         skipJumpReset.store(true, std::memory_order_release);
-                        jumpItemName = buildOverlayReturnName(!newStarred, overlayFileName, overlayName);
+                        jumpItemName = listItemText(newStarred, overlayName, overlayFileName);
                         jumpItemValue = hideOverlayVersions ? "" : displayVersion;
                         jumpItemExactMatch.store(true, std::memory_order_release);
 
@@ -8313,7 +8641,8 @@ public:
                     
                     if (keys & SETTINGS_KEY && cleanKeys == SETTINGS_KEY && !(keys & ~SETTINGS_KEY & ALL_KEYS_MASK)) {
                         prepareSettingsNavigation();
-                        returnJumpItemName = buildOverlayReturnName(newStarred, overlayFileName, overlayName);
+                        setSettingsReturnFallbacks(listIndex);
+                        returnJumpItemName = listItemText(!newStarred, overlayName, overlayFileName);
                         returnJumpItemValue = hideOverlayVersions ? "" : displayVersion;
                         //tsl::shiftItemFocus(listItem);
                         tsl::changeTo<SettingsMenu>(overlayFileName, OVERLAY_STR, overlayName, overlayVersion, "", !supportsAMS110);
@@ -8322,7 +8651,7 @@ public:
                     }
                     
                     if (keys & SYSTEM_SETTINGS_KEY && cleanKeys == SYSTEM_SETTINGS_KEY && !(keys & ~SYSTEM_SETTINGS_KEY & ALL_KEYS_MASK)) {
-                        returnJumpItemName = buildOverlayReturnName(newStarred, overlayFileName, overlayName);
+                        returnJumpItemName = listItemText(!newStarred, overlayName, overlayFileName);
                         returnJumpItemValue = hideOverlayVersions ? "" : displayVersion;
                         return true;
                     }
@@ -8340,8 +8669,10 @@ public:
             overlaySet.clear();
         }
         
-        if (drawHiddenTab && !inHiddenMode.load(std::memory_order_acquire) && !hideHidden)
+        if (showHiddenTab) {
             addHiddenTab(list, true);
+            listNames.emplace_back(hiddenTabName(true), true);
+        }
 
         return noClickableItems;
     }
@@ -8352,7 +8683,20 @@ public:
 
             FILE* packageFileOut = fopen((PACKAGE_PATH + PACKAGE_FILENAME).c_str(), "w");
             if (packageFileOut) {
-                constexpr const char packageContent[] = "[*Reboot To]\n[*Boot Entry]\nini_file_source /bootloader/hekate_ipl.ini\nfilter config\nreboot boot '{ini_file_source(*)}'\n[*INI Entry]\nini_file_source /bootloader/ini/*.ini\nfilter config\nreboot ini '{ini_file_source(*)}'\n[hekate - \uE073]\nreboot HEKATE\n[hekate UMS - \uE073\uE08D]\nreboot UMS\n\n[Commands]\n[Shutdown - ]\n;hold=true\nshutdown\n";
+                // Names with icons in front ("\uE040  Shutdown") are still translated: applyLangReplacements
+                // matches past them. Only written when there is no package.ini; updating removes one left
+                // exactly as a release from 2.2.0 to 2.6.4 wrote it (update.ini, by its CRC32), so this
+                // replaces it.
+                constexpr const char packageContent[] =
+                    "[Controls]\n[  Sleep Mode]\nhibernate\nexit\n\n"
+                    "[  Shutdown - ]\n;hold=true\nshutdown\n\n"
+                    "[*  Reboot To]\n[*Boot Entry]\nini_file_source /bootloader/hekate_ipl.ini\nfilter config\nreboot boot '{ini_file_source(*)}'\n"
+                    "[*INI Entry]\nini_file_source /bootloader/ini/*.ini\nfilter config\nreboot ini '{ini_file_source(*)}'\n"
+                    "[gap]\n;mode=table\n;background=false\n;gap=20\n"
+                    "[  hekate]\nreboot HEKATE\n[  hekate UMS]\nreboot UMS\n[  Reboot]\nreboot\n\n"
+                    "[Controls]\n[Brightness]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={BRIGHTNESS}\n;show_label=false\n;on_every_tick=true\n;value={backlight}\nbacklight {value}\n\n"
+                    "[Volume]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={VOLUME}\n;show_label=false\n;on_every_tick=true\n;value={volume}\nvolume {value}\n\n"
+                    "[Airplane Mode]\n;mode=toggle\n;toggle_state_condition=matching_val {airplane_state} on\non:\nairplane on\noff:\nairplane off\n";
                 fwrite(packageContent, sizeof(packageContent) - 1, 1, packageFileOut);
                 fclose(packageFileOut);
             }
@@ -8369,7 +8713,26 @@ public:
     
         bool noClickableItems = false;
     
+        // The packages list here, unless Inline Packages puts it on the overlays page (hidden
+        // packages always here); the root package's commands below it, or above with Root
+        // Package First (not while inline: then they are this page's only content)
+        const bool showList = !useInlinePackages || inHiddenMode.load(std::memory_order_acquire);
+        const bool rootFirst = useRootPackageFirst && !useInlinePackages;
+        if (rootFirst) noClickableItems = addRootPackage(list);
+        if (showList) addPackagesList(list);
+        if (!rootFirst) noClickableItems = addRootPackage(list);
+        if (!inHiddenMode.load(std::memory_order_acquire) && !hideUserGuide && dropdownSection.empty())
+            addHelpInfo(list);
+
+        return noClickableItems;
+    }
+
+    // The packages list (packages.ini order, the hidden tab): the packages page, or the overlays
+    // page with Inline Packages. True when a package or the Hidden tab was listed.
+    bool addPackagesList(tsl::elm::List* list) {
+        bool anyPackage = false;
         if (dropdownSection.empty()) {
+            readListTranslations();
             createDirectory(PACKAGE_PATH);
             
             if (!isFile(PACKAGES_INI_FILEPATH)) {
@@ -8387,7 +8750,7 @@ public:
     
                 subdirectories.erase(
                     std::remove_if(subdirectories.begin(), subdirectories.end(),
-                        [](const std::string& dirName) { return dirName.front() == '.'; }),
+                        [](const std::string& dirName) { return isNotPackageFolder(dirName.c_str()); }),
                     subdirectories.end()
                 );
     
@@ -8405,11 +8768,9 @@ public:
                         packageSection[USE_BOOT_PACKAGE_STR] = TRUE_STR;
                         packageSection[USE_EXIT_PACKAGE_STR] = TRUE_STR;
                         packageSection[USE_QUICK_LAUNCH_STR] = FALSE_STR;
-                        packageSection["custom_name"].clear();
-                        packageSection["custom_version"].clear();
                         packagesNeedsUpdate = true;
                 
-                        const std::string assignedName = headerTitle.empty() ? packageName : headerTitle;
+                        const std::string& assignedName = listName(rootTranslations, headerTitle.empty() ? packageName : headerTitle);
                         std::string entry;
                         entry.reserve(128);
                         entry = "0020:";
@@ -8428,11 +8789,8 @@ public:
                             
                             const std::string priority = (packageIt->second.find(PRIORITY_STR) != packageIt->second.end()) ? formatPriorityString(packageIt->second[PRIORITY_STR]) : "0020";
                             const std::string starred = (packageIt->second.find(STAR_STR) != packageIt->second.end()) ? packageIt->second[STAR_STR] : FALSE_STR;
-                            const std::string customName = getValueOrDefault(packageIt->second, "custom_name", "");
-                            const std::string customVersion = getValueOrDefault(packageIt->second, "custom_version", "");
-                            
-                            const std::string assignedName = !customName.empty() ? customName : (headerTitle.empty() ? packageName : headerTitle);
-                            const std::string assignedVersion = !customVersion.empty() ? customVersion : headerVersion;
+                            const std::string& assignedName = listName(rootTranslations, headerTitle.empty() ? packageName : headerTitle);
+                            const std::string& assignedVersion = headerVersion;
                             
                             std::string entry;
                             entry.reserve(128);
@@ -8459,27 +8817,14 @@ public:
             std::string packageName, packageVersion, newPackageName;
     
             // Helper to build return name (defined before listItem)
-            auto buildReturnName = [](bool isStarred, const std::string& pkgName, const std::string& displayName) -> std::string {
-                std::string name;
-                if (!isStarred) {
-                    name.reserve(STAR_SYMBOL.size() + 2 + displayName.size() + 1 + pkgName.size());
-                    name = STAR_SYMBOL;
-                    name += "  ";
-                    name += displayName;
-                } else {
-                    name = displayName;
-                }
-                name += "?";
-                name += pkgName;
-                return name;
-            };
 
 
             bool firstItem = true;
             for (const auto& taintedPackageName : packageSet) {
                 if (firstItem) {
-                    addHeader(list, (!inHiddenMode.load(std::memory_order_acquire) ? PACKAGES : HIDDEN_PACKAGES)+" "+DIVIDER_SYMBOL+" \uE0E3 "+SETTINGS+" "+DIVIDER_SYMBOL+" \uE0E2 "+FAVORITE);
+                    addListHeader(list, false);
                     firstItem = false;
+                    anyPackage = true;
                 }
                 
                 packageName.clear();
@@ -8510,17 +8855,7 @@ public:
     
                 const bool newStarred = !packageStarred;
     
-                std::string displayName;
-                if (packageStarred) {
-                    displayName.reserve(STAR_SYMBOL.size() + 2 + newPackageName.size() + 1 + packageName.size());
-                    displayName = STAR_SYMBOL;
-                    displayName += "  ";
-                    displayName += newPackageName;
-                } else {
-                    displayName = newPackageName;
-                }
-                displayName += "?";
-                displayName += packageName;
+                const std::string displayName = listItemText(packageStarred, newPackageName, packageName);
 
                 
                 
@@ -8550,7 +8885,9 @@ public:
                     jumpItemExactMatch.store(false, std::memory_order_release);
                 }
                 
-                listItem->setClickListener([packageFilePath, newStarred, packageName, newPackageName, packageVersion, displayVersion, buildReturnName](s64 keys) {
+                const size_t listIndex = listNames.size();
+                listNames.emplace_back(displayName, false);
+                listItem->setClickListener([this, listIndex, packageFilePath, newStarred, packageName, newPackageName, packageVersion, displayVersion](s64 keys) {
                     if (runningInterpreter.load(acquire)) return false;
                     
                     if (simulatedMenu.load(std::memory_order_acquire)) {
@@ -8564,21 +8901,13 @@ public:
                         inMainMenu.store(false, std::memory_order_release);
                         
                         runPackageBootCommands(packageFilePath, packageName);
-
-                        std::string defaultLang = parseValueFromIniSection(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, DEFAULT_LANG_STR);
-                        if (defaultLang.empty()) {
-                            defaultLang = "en";
-                        }
-                        const std::string translationJsonPath = packageFilePath+"lang/"+defaultLang+".json";
-
-                        if (ult::isFile(translationJsonPath))
-                            ult::loadTranslationsFromJSON(translationJsonPath); // load translations (optional)
+                        loadPackageTranslations(packageFilePath);   // its lang/ (optional), not the root package's
 
                         packageRootLayerTitle = newPackageName;
                         packageRootLayerName = packageName;
                         packageRootLayerVersion = packageVersion;
                 
-                        returnJumpItemName = buildReturnName(newStarred, packageName, newPackageName);
+                        returnJumpItemName = listItemText(!newStarred, newPackageName, packageName);
                         returnJumpItemValue = displayVersion;
                 
                         tsl::clearGlyphCacheNow.store(true, release);
@@ -8592,7 +8921,7 @@ public:
                         }
                         
                         skipJumpReset.store(true, release);
-                        jumpItemName = buildReturnName(!newStarred, packageName, newPackageName);
+                        jumpItemName = listItemText(newStarred, newPackageName, packageName);
                         jumpItemValue = displayVersion;
                         jumpItemExactMatch.store(true, release);
                         
@@ -8602,7 +8931,8 @@ public:
                     
                     if (keys & SETTINGS_KEY && cleanKeys == SETTINGS_KEY && !(keys & ~SETTINGS_KEY & ALL_KEYS_MASK)) {
                         prepareSettingsNavigation();
-                        returnJumpItemName = buildReturnName(newStarred, packageName, newPackageName);
+                        setSettingsReturnFallbacks(listIndex);
+                        returnJumpItemName = listItemText(!newStarred, newPackageName, packageName);
                         returnJumpItemValue = displayVersion;
                         //tsl::shiftItemFocus(listItem);
                         tsl::changeTo<SettingsMenu>(packageName, PACKAGE_STR, newPackageName, packageVersion);
@@ -8611,7 +8941,7 @@ public:
                     }
                     
                     if (keys & SYSTEM_SETTINGS_KEY && cleanKeys == SYSTEM_SETTINGS_KEY && !(keys & ~SYSTEM_SETTINGS_KEY & ALL_KEYS_MASK)) {
-                        returnJumpItemName = buildReturnName(newStarred, packageName, newPackageName);
+                        returnJumpItemName = listItemText(!newStarred, newPackageName, packageName);
                         returnJumpItemValue = displayVersion;
                         return true;
                     }
@@ -8624,21 +8954,26 @@ public:
     
             packageSet.clear();
             
-            if (drawHiddenTab && !inHiddenMode.load(std::memory_order_acquire) && !hideHidden)
+            if (drawHiddenTab && !inHiddenMode.load(std::memory_order_acquire) && !hideHidden) {
+                if (!anyPackage) addListHeader(list, false);   // only hidden packages: the header above it
                 addHiddenTab(list, false);
+                listNames.emplace_back(hiddenTabName(false), false);
+                anyPackage = true;
+            }
         }
-        
-        if (!inHiddenMode.load(std::memory_order_acquire)) {
-            std::string pageLeftName, pageRightName, pathPattern, pathPatternOn, pathPatternOff;
-            bool usingPages = false;
-            
-            const PackageHeader packageHeader = getPackageHeaderFromIni(PACKAGE_PATH);
-            noClickableItems = drawCommandsMenu(list, packageIniPath, packageConfigIniPath, packageHeader, "", pageLeftName, pageRightName,
-                PACKAGE_PATH, LEFT_STR, "package.ini", this->dropdownSection, 0, pathPattern, pathPatternOn, pathPatternOff, usingPages, false);
-    
-            if (!hideUserGuide && dropdownSection.empty()) addHelpInfo(list);
-        }
-        
+        return anyPackage;
+    }
+
+    // The root package's commands (not in hidden mode). Returns noClickableItems as drawCommandsMenu.
+    bool addRootPackage(tsl::elm::List* list) {
+        if (inHiddenMode.load(std::memory_order_acquire)) return false;
+        std::string pageLeftName, pageRightName, pathPattern, pathPatternOn, pathPatternOff;
+        bool usingPages = false;
+        const PackageHeader packageHeader = getPackageHeaderFromIni(PACKAGE_PATH);
+        loadPackageTranslations(PACKAGE_PATH);   // its lang/ (optional): for its items only
+        const bool noClickableItems = drawCommandsMenu(list, packageIniPath, packageConfigIniPath, packageHeader, "", pageLeftName, pageRightName,
+            PACKAGE_PATH, LEFT_STR, "package.ini", this->dropdownSection, 0, pathPattern, pathPatternOn, pathPatternOff, usingPages, false);
+        unloadPackageTranslations();
         return noClickableItems;
     }
 
@@ -8656,6 +8991,7 @@ public:
      * @return `true` if the input was handled within the overlay, `false` otherwise.
      */
     virtual bool handleInput(uint64_t keysDown, uint64_t keysHeld, touchPosition touchInput, JoystickPosition leftJoyStick, JoystickPosition rightJoyStick) override {
+        unloadPackageTranslations();   // back from a page of the root package's: none on the main menu
         serviceResultFooterRestore(this);
         
         if (handleCommandHold(keysDown, keysHeld, packageIniPath)) return true;
@@ -8687,7 +9023,7 @@ public:
             tsl::swapTo<MainMenu>(hiddenMenuMode, dropdownSection);
             if (wasInHiddenMode) {
                 skipJumpReset.store(true, release);
-                jumpItemName = HIDDEN;
+                jumpItemName = hiddenTabName(hiddenMenuMode != PACKAGES_STR);
                 jumpItemValue = DROPDOWN_SYMBOL;
                 jumpItemExactMatch.store(true, release);
                 wasInHiddenMode = false;
@@ -8777,7 +9113,7 @@ public:
                         (!onTrack ? !(keysHeld & ~KEY_RIGHT & ALL_KEYS_MASK) : !(keysHeld & ~KEY_RIGHT & ~KEY_R & ALL_KEYS_MASK));
                     const bool wantLeft  = !onLeftPage && (keysDown & KEY_LEFT) &&
                         (!onTrack ? !(keysHeld & ~KEY_LEFT & ALL_KEYS_MASK) : !(keysHeld & ~KEY_LEFT & ~KEY_R & ALL_KEYS_MASK));
-                    if (!hidePackages && !isTouching && slideCondition && (wantRight || wantLeft)) {
+                    if (!useSinglePage && !isTouching && slideCondition && (wantRight || wantLeft)) {
                         {
                             //bool expected = false;
                             //if (tsl::elm::s_swapPending.compare_exchange_strong(
@@ -8862,6 +9198,7 @@ public:
             if (backKeyPressed) {
                 // Check if we're in hidden mode with no underlying menu to go back to
                 if (hiddenMenuMode == OVERLAYS_STR || hiddenMenuMode == PACKAGES_STR) {
+                    const bool fromHiddenOverlays = (hiddenMenuMode == OVERLAYS_STR);
                     inMainMenu.store(true, std::memory_order_release);
                     inHiddenMode.store(false, std::memory_order_release);
                     hiddenMenuMode.clear();
@@ -8880,7 +9217,7 @@ public:
 
                     {
                         skipJumpReset.store(true, release);
-                        jumpItemName = HIDDEN;
+                        jumpItemName = hiddenTabName(fromHiddenOverlays);
                         jumpItemValue = DROPDOWN_SYMBOL;
                         jumpItemExactMatch.store(true, release);
                     }
@@ -9033,7 +9370,8 @@ void initializeSettingsAndDirectories() {
     ensureDefault("notifications",            TRUE_STR);
     ensureDefault("notifications_hotkey",     TRUE_STR);
     ensureDefault("max_notifications",        "8");
-    ensureDefault("hold_duration",            "3000");
+    ensureDefault("hold_duration",            "2000");
+    ensureDefault("master_volume_mode",       "both");
     ensureDefault("hide_clock",               FALSE_STR);
     ensureDefault("hide_battery",             TRUE_STR);
     ensureDefault("hide_pcb_temp",            TRUE_STR);
@@ -9073,7 +9411,15 @@ void initializeSettingsAndDirectories() {
 
     setDefaultValue("hide_user_guide",        FALSE_STR, hideUserGuide);
     setDefaultValue("home_shortcut",          TRUE_STR,  useHomeShortcut);
-    setDefaultValue("hide_packages",          FALSE_STR, hidePackages);
+    // Single Page replaces Packages Menu (hide_packages): one hidden before starts on (the
+    // old key is left as it is, for an older version)
+    if (sec.count("single_page") == 0) {
+        sec["single_page"] = (sec.count("hide_packages") && sec.at("hide_packages") == TRUE_STR) ? TRUE_STR : FALSE_STR;
+        needsUpdate = true;
+    }
+    setDefaultValue("single_page",            FALSE_STR, useSinglePage);
+    setDefaultValue("inline_packages",        FALSE_STR, useInlinePackages);
+    setDefaultValue("root_package_first",     FALSE_STR, useRootPackageFirst);
     setDefaultValue("hide_hidden",            FALSE_STR, hideHidden);  // also set by parseOverlaySettings
     setDefaultValue("hide_delete",            FALSE_STR, hideDelete);
     if (requiresLNY2)
@@ -9296,8 +9642,8 @@ public:
                 const ReturnContext& leaf = restoreData.leaf;
 
                 // Prime the header title/version/color cache exactly as MainMenu's package-list
-                // click handler does (packages.ini custom_name, falling back to the package's
-                // own ini header, falling back to the folder name) before landing on the leaf.
+                // click handler does (the package's own ini header, falling back to the folder
+                // name, translated by the packages folder's lang/) before landing on the leaf.
                 // This restore can drop directly onto a nested dropdown/sub-menu level, which —
                 // unlike normal navigation from MainMenu — never runs the code that would
                 // otherwise prime this cache, leaving the header stale/wrong (falling through to
@@ -9325,22 +9671,14 @@ public:
                     const ReturnContext& rootFrame = restoreData.ancestors.empty() ? leaf : restoreData.ancestors.front();
 
                     const std::string folderName = getNameFromPath(rootFrame.packagePath);
-                    const auto packagesIniData = getParsedDataFromIniFile(PACKAGES_INI_FILEPATH);
-                    std::string customName, customVersion;
-                    auto packageIt = packagesIniData.find(folderName);
-                    if (packageIt != packagesIniData.end()) {
-                        customName    = getValueOrDefault(packageIt->second, "custom_name", "");
-                        customVersion = getValueOrDefault(packageIt->second, "custom_version", "");
-                    }
-
                     const std::string iniFileName = rootFrame.packageName.empty() ? PACKAGE_FILENAME : rootFrame.packageName;
                     const PackageHeader packageHeader = getPackageHeaderFromIni(rootFrame.packagePath + iniFileName);
 
-                    packageRootLayerTitle = !customName.empty() ? customName :
-                                             (packageHeader.title.empty() ? folderName : packageHeader.title);
+                    readListTranslations();
+                    packageRootLayerTitle = listName(rootTranslations, packageHeader.title.empty() ? folderName : packageHeader.title);
                     if (!packageHeader.display_title.empty())
                         packageRootLayerTitle = packageHeader.display_title;
-                    packageRootLayerVersion = !customVersion.empty() ? customVersion : packageHeader.version;
+                    packageRootLayerVersion = packageHeader.version;
                     packageRootLayerColor   = packageHeader.color;
                     packageRootLayerName    = folderName;
                 }
@@ -9369,6 +9707,14 @@ public:
                 mainMenuLeftItem  = restoreData.mainMenuLeftItem;
                 mainMenuRightItem = restoreData.mainMenuRightItem;
 
+                const ReturnContext& rootLevel = restoreData.ancestors.empty() ? leaf : restoreData.ancestors.front();
+                loadPackageTranslations(rootLevel.packagePath);
+
+                // Single Page: backing out lands on this package's page (the root one's: packages)
+                if (useSinglePage) {
+                    currentMenu = (useInlinePackages && rootLevel.packagePath != PACKAGE_PATH) ? OVERLAYS_STR : PACKAGES_STR;
+                    singlePageReturn = true;
+                }
                 return initially<PackageMenu>(leaf.packagePath, leaf.sectionName, leaf.currentPage,
                                                leaf.packageName, leaf.nestedLayer, leaf.pageHeader);
             }
@@ -9384,35 +9730,19 @@ public:
                 // GET PROPER PACKAGE TITLE AND VERSION (like main menu does)
                 PackageHeader packageHeader = getPackageHeaderFromIni(packageFilePath + PACKAGE_FILENAME);
                 
-                // Load packages.ini to check for custom name/version
-                const std::map<std::string, std::map<std::string, std::string>> packagesIniData = getParsedDataFromIniFile(PACKAGES_INI_FILEPATH);
-                
-                std::string customName;
-                std::string customVersion;
-                std::string assignedOverlayName;
-                std::string assignedOverlayVersion;
-                
-                // Check if package exists in packages.ini
-                auto packageIt = packagesIniData.find(selectedPackage);
-                if (packageIt != packagesIniData.end()) {
-                    // Get custom name and version if they exist
-                    customName = getValueOrDefault(packageIt->second, "custom_name", "");
-                    customVersion = getValueOrDefault(packageIt->second, "custom_version", "");
-                }
-
-                
                 // Apply version cleaning if needed (same logic as main menu)
                 if (cleanVersionLabels) {
                     packageHeader.version = cleanVersionLabel(packageHeader.version);
                     removeQuotes(packageHeader.version);
                 }
                 
-                // Determine final name and version (same logic as main menu)
-                assignedOverlayName = !customName.empty() ? customName : 
-                                     (packageHeader.title.empty() ? selectedPackage : packageHeader.title);
-                assignedOverlayVersion = !customVersion.empty() ? customVersion : packageHeader.version;
+                // Final name (translated, as listed) and version (same logic as main menu)
+                readListTranslations();
+                const std::string assignedOverlayName = listName(rootTranslations, packageHeader.title.empty() ? selectedPackage : packageHeader.title);
+                const std::string& assignedOverlayVersion = packageHeader.version;
                 
                 runPackageBootCommands(packageFilePath, selectedPackage);
+                loadPackageTranslations(packageFilePath);
     
                 // Set the necessary global variables with PROPER NAMES
                 packageRootLayerTitle = assignedOverlayName;  // Use proper title
@@ -9420,6 +9750,11 @@ public:
                 
                 inMainMenu.store(false, std::memory_order_release);
                 
+                // Single Page: backing out lands on this package's page
+                if (useSinglePage) {
+                    currentMenu = useInlinePackages ? OVERLAYS_STR : PACKAGES_STR;
+                    singlePageReturn = true;
+                }
                 // Return PackageMenu directly instead of MainMenu
                 return initially<PackageMenu>(packageFilePath, "");
             } else {
