@@ -1397,6 +1397,12 @@ private:
         if (isVersionGreaterOrEqual(versionLabel.c_str(), APP_VERSION) && versionLabel != APP_VERSION)
             listItem->setValueColor(tsl::onTextColor);
     
+    #if defined(__SWITCH2__) || defined(ULTRAHAND_NO_CURL)
+        // Switch 2 (or no downloads): the button does nothing. The update is Switch 1's
+        // release, and its commands move the sounds and Atmosphere's loader folders.
+        listItem->disableClickAnimation();
+        list->addItem(listItem);
+    #else
         listItem->setClickListener([this, listItem](uint64_t keys) {
             static bool executingCommands = false;
             if (runningInterpreter.load(acquire)) {
@@ -1500,6 +1506,7 @@ private:
             return true;
         });
         list->addItem(listItem);
+    #endif
     }
 
     // Creates a toggle bound to `state` and the INI key `iniKeyStr`. The key is always a
@@ -2037,10 +2044,12 @@ public:
         } else if (dropdownSelection == "softwareUpdateMenu") {
             const std::string fullVersionLabel = cleanVersionLabel(parseValueFromIniSection((SETTINGS_PATH+"RELEASE.ini"), "Release Info", "latest_version"));
 
+        #if !defined(__SWITCH2__) && !defined(ULTRAHAND_NO_CURL)   // (none where it can't be installed)
             if (isVersionGreaterOrEqual(fullVersionLabel.c_str(), APP_VERSION) && fullVersionLabel != APP_VERSION && tsl::notification) {
                 tsl::notification->showNow(NOTIFY_HEADER + NEW_UPDATE_IS_AVAILABLE, 23);
             
             }
+        #endif
             
             addHeader(list, SOFTWARE_UPDATE);
             addUpdateButton(list, UPDATE_ULTRAHAND, fullVersionLabel);
@@ -2105,9 +2114,13 @@ public:
         } else if (dropdownSelection == "systemMenu") {
             
             // Version info formatting - stack allocated, optimal size
-            char versionString[32];
+            char versionString[48];
+        #ifdef __SWITCH2__   // the firmware alone: kaiHEN has its own row below (no Atmosphere)
+            snprintf(versionString, sizeof(versionString), "HOS %s", hosVersion);
+        #else
             snprintf(versionString, sizeof(versionString), "HOS %sAMS %s", 
                      hosVersion, amsVersion);
+        #endif
             
             addHeader(list, DEVICE_INFO);
             
@@ -2131,15 +2144,36 @@ public:
             tableData.reserve(7); // Max size needed is 7 rows
             
             // hekate's version as read at start-up (unpackDeviceInfo; "unavailable" if none)
+        #ifdef __SWITCH2__   // kaiHEN in hekate's place, with its release (unpackDeviceInfo)
+            tableData = {
+                {FIRMWARE, versionString},
+                {"└ kaiHEN", kaihenVersion[0] ? std::string(kaihenVersion) : UNAVAILABLE_SELECTION},
+                {LOCAL_IP, getLocalIpAddress()}
+            };
+        #else
             tableData = {
                 {FIRMWARE, versionString},
                 {"└ hekate", hekateVersion},
                 {LOCAL_IP, getLocalIpAddress()}
             };
+        #endif
             addTable(list, tableData, "", 164, 20, 28, 4);
             
             // Hardware and storage info - clear() is cheap, reuses capacity
             tableData.clear();
+        #ifdef __SWITCH2__   // no model or memory vendor / model reading on Switch 2 yet
+            (void)modelRev;
+            tableData = {
+                {MEMORY, memorySize},
+                {STORAGE, usingEmunand ? "emuMMC" : "sysMMC"}
+            };
+            {   // internal storage (UFS on Switch 2); left out if it can't be read
+                const std::string internal = getStorageInfo("emmc");
+                if (!internal.empty())
+                    tableData.push_back({"└ sysMMC", internal});
+            }
+            tableData.push_back({"└ SD Card", getStorageInfo("sdmc")});
+        #else
             tableData = {
                 {HARDWARE, modelRev},
                 {MEMORY, memorySize},
@@ -2149,8 +2183,10 @@ public:
                 {"└ eMMC ", getStorageInfo("emmc")},
                 {"└ SD Card", getStorageInfo("sdmc")}
             };
+        #endif
             addTable(list, tableData, "", 164, 20, 28, 4);
             
+        #ifndef __SWITCH2__   // no speedo / IDDQ (fuse) reading on Switch 2 yet
             // CPU, GPU, and SOC info
             tableData.clear();
             tableData = {{"", "CPU      GPU      SOC"}};
@@ -2171,26 +2207,52 @@ public:
                 };
             }
             addTable(list, tableData, "", 164, 20, 1, 4);
+        #endif
 
             //addGap(list, 3);
             
             tableData.clear();
 
             // Get system memory info
-            u64 RAM_Used_system_u, RAM_Total_system_u;
+            u64 RAM_Used_system_u = 0, RAM_Total_system_u = 0;
+        #ifndef __SWITCH2__   // svcGetSystemInfo is not allowed for a Switch 2 plugin
             svcGetSystemInfo(&RAM_Used_system_u, 1, INVALID_HANDLE, 2);
             svcGetSystemInfo(&RAM_Total_system_u, 0, INVALID_HANDLE, 2);
+        #endif
             
             char ramString[24];
             const float freeRamMB = static_cast<float>(RAM_Total_system_u - RAM_Used_system_u) / (1024.0f * 1024.0f);
             snprintf(ramString, sizeof(ramString), "%.2f MB %s", freeRamMB, FREE.c_str());
             
-            const char* ramColor = freeRamMB >= 9.0f ? "healthy_ram" : (freeRamMB >= 5.0f ? "neutral_ram" : "bad_ram");
+            [[maybe_unused]] const char* ramColor = freeRamMB >= 9.0f ? "healthy_ram" : (freeRamMB >= 5.0f ? "neutral_ram" : "bad_ram");
             
             auto* systemMemoryHeader = new tsl::elm::CategoryHeader(SYSTEM_RAM);
+        #ifndef __SWITCH2__
             systemMemoryHeader->setValue(ramString, getRawColor(ramColor, tsl::infoTextColor));
+        #else
+            // No system memory reading on Switch 2 (svcGetSystemInfo is not allowed): say so
+            // rather than "0.00 MB free".
+            systemMemoryHeader->setValue(UNAVAILABLE_SELECTION, tsl::infoTextColor);
+        #endif
             list->addItem(systemMemoryHeader);
             
+        #ifdef __SWITCH2__
+            // nx-ovlloader's heap is fixed (it can't be set from here): shown, not a slider.
+            // The loader's heap starts at the heap region and ends with the overlay's own heap.
+            {
+                u64 heapRegion = 0;
+                u64 loaderHeap = 0;
+                if (envHasHeapOverride() &&
+                    R_SUCCEEDED(svcGetInfo(&heapRegion, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0))) {
+                    const u64 end = reinterpret_cast<u64>(envGetHeapOverrideAddr()) + envGetHeapOverrideSize();
+                    if (end > heapRegion) loaderHeap = end - heapRegion;
+                }
+                auto* loaderItem = new tsl::elm::ListItem("nx-ovlloader");
+                loaderItem->setValue(loaderHeap ? std::to_string((loaderHeap + (512u << 10)) >> 20) + " MB"
+                                                : UNAVAILABLE_SELECTION);
+                list->addItem(loaderItem);
+            }
+        #else
             // Overlay Memory options: 4 / 6 / 8 / 10 MB always, plus the custom size
             // ([memory] custom_overlay_memory_MB, 12 MB and up) and the size in use if it is
             // 12 MB or more and differs from the custom one (set by another tool). Ascending.
@@ -2302,6 +2364,7 @@ public:
             heapTrackbar->setProgress(initialStep);
             heapTrackbar->disableClickAnimation();
             list->addItem(heapTrackbar);
+        #endif
 
             addGap(list, 12);
 
@@ -8719,10 +8782,14 @@ public:
                 constexpr const char packageContent[] =
                     "[Controls]\n[  Sleep Mode]\nhibernate\nexit\n\n"
                     "[  Shutdown - ]\n;hold=true\nshutdown\n\n"
+#ifdef __SWITCH2__   // no hekate or payloads on Switch 2: only a plain reboot
+                    "[  Reboot]\nreboot\n\n"
+#else
                     "[*  Reboot To]\n[*Boot Entry]\nini_file_source /bootloader/hekate_ipl.ini\nfilter config\nreboot boot '{ini_file_source(*)}'\n"
                     "[*INI Entry]\nini_file_source /bootloader/ini/*.ini\nfilter config\nreboot ini '{ini_file_source(*)}'\n"
                     "[gap]\n;mode=table\n;background=false\n;gap=20\n"
                     "[  hekate]\nreboot HEKATE\n[  hekate UMS]\nreboot UMS\n[  Reboot]\nreboot\n\n"
+#endif
                     "[Controls]\n[Brightness]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={BRIGHTNESS}\n;show_label=false\n;on_every_tick=true\n;value={backlight}\nbacklight {value}\n\n"
                     "[Volume]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={VOLUME}\n;show_label=false\n;on_every_tick=true\n;value={volume}\nvolume {value}\n\n"
                     "[Airplane Mode]\n;mode=toggle\n;toggle_state_condition=matching_val {airplane_state} on\non:\nairplane on\noff:\nairplane off\n";
@@ -9843,7 +9910,9 @@ public:
             executeIniCommands(PACKAGE_PATH + EXIT_PACKAGE_FILENAME, "exit");
         pendingExitPackage.store(false, std::memory_order_release); // consumed
 
+#ifndef ULTRAHAND_NO_CURL
         curl_global_cleanup(); // safe cleanup
+#endif
     }
     
 };
@@ -9862,7 +9931,14 @@ public:
  * @param argv An array of C-style strings representing command-line arguments.
  * @return The application's exit code.
  */
+#ifdef ULTRAHAND_OUNCE_BACKEND
+extern "C" void uhOunceInitServices(void);
+extern "C" void uhOunceExitServices(void);
+extern "C" int ultrahandOunceMain(int argc, char* argv[]) {
+    uhOunceInitServices();
+#else
 int main(int argc, char* argv[]) {
+#endif
     ult::openCommandInvokedCallback = captureOpenReturnContext;
 
     for (u8 arg = 0; arg < argc; arg++) {
@@ -9890,5 +9966,11 @@ int main(int argc, char* argv[]) {
             }
         }
     }
+#ifdef ULTRAHAND_OUNCE_BACKEND
+    const int rc = tsl::loop<Overlay, tsl::impl::LaunchFlags::None>(argc, argv);
+    uhOunceExitServices();
+    return rc;
+#else
     return tsl::loop<Overlay, tsl::impl::LaunchFlags::None>(argc, argv);
+#endif
 }

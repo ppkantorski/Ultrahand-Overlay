@@ -58,12 +58,43 @@ std::atomic<bool> goBackAfter{false};
 std::atomic<bool> refreshReturnAfter{false};
 std::atomic<bool> triggerReturnToPackages{false};
 
+#ifdef __SWITCH2__
+std::atomic<bool> usingErista{false};
+std::atomic<bool> usingMariko{false};
+#else
 std::atomic<bool> usingErista{util::IsErista()};
 std::atomic<bool> usingMariko{util::IsMariko()};
+#endif
 
 // Device info globals
 static char amsVersion[12];
 static char hosVersion[12];
+#ifdef __SWITCH2__
+static char kaihenVersion[24];   // kaiHEN's release (sdmc:/kaihen/system.json), "" if unknown
+
+// kaiHEN writes its release version as the first "version" in sdmc:/kaihen/system.json
+// (release/system-manifest.sh), e.g. "20261201.1".
+static void readKaihenVersion(char* out, size_t outSize) {
+    out[0] = '\0';
+    FILE* f = std::fopen("sdmc:/kaihen/system.json", "rb");
+    if (!f) return;
+    char buf[512];
+    const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    buf[n] = '\0';
+    const char* p = std::strstr(buf, "\"version\"");
+    if (!p) return;
+    p = std::strchr(p + 9, ':');
+    if (!p) return;
+    p = std::strchr(p, '"');
+    if (!p) return;
+    ++p;
+    size_t i = 0;
+    while (p[i] && p[i] != '"' && i + 1 < outSize) { out[i] = p[i]; ++i; }
+    if (p[i] != '"') { out[0] = '\0'; return; }   // (cut off: unknown)
+    out[i] = '\0';
+}
+#endif
 
 //static std::string memoryType;
 static std::string memoryVendor = UNAVAILABLE_SELECTION;
@@ -455,6 +486,11 @@ void writeFuseIni(const std::string& outputPath, const char* data = nullptr) {
 
 
 void fuseDumpToIni(const std::string& outputPath = FUSE_DATA_INI_PATH) {
+#ifdef __SWITCH2__
+    if (isFile(outputPath)) return;
+    writeFuseIni(outputPath);
+    return;
+#else
     if (isFile(outputPath)) return;
 
     u64 pid = 0;
@@ -503,6 +539,7 @@ void fuseDumpToIni(const std::string& outputPath = FUSE_DATA_INI_PATH) {
 
     svcCloseHandle(debug);
     writeFuseIni(outputPath);
+#endif
 }
 
 
@@ -754,10 +791,22 @@ const char* getStorageInfo(const std::string& storageType) {
     Result result;
 
     // Open the appropriate file system based on storage type
+    buffer[0] = '\0';   // ("" when it can't be read)
+#ifdef __SWITCH2__
+    // Internal storage (UFS): its user content storage, where software and saves go;
+    // the BIS partition as Switch 1 reads it if that is refused.
+    if (storageType == "emmc") {
+        result = fsOpenContentStorageFileSystem(&fs, FsContentStorageId_User);
+        if (R_FAILED(result))
+            result = fsOpenBisFileSystem(&fs, FsBisPartitionId_User, "");
+    } else if (storageType == "sdmc")
+        result = fsOpenSdCardFileSystem(&fs);
+#else
     if (storageType == "emmc")
         result = fsOpenBisFileSystem(&fs, FsBisPartitionId_User, "");
     else if (storageType == "sdmc")
         result = fsOpenContentStorageFileSystem(&fs, FsContentStorageId_SdCard);
+#endif
     else
         return buffer;
 
@@ -783,7 +832,8 @@ const char* getStorageInfo(const std::string& storageType) {
     const s64 usedSpace = totalSpace - freeSpace;
     const float usedSpaceGB = usedSpace / (1024.0f * 1024.0f * 1024.0f);
     const float totalSpaceGB = totalSpace / (1024.0f * 1024.0f * 1024.0f);
-    const int percentUsed = (totalSpace > 0) ? static_cast<int>((usedSpace * 100) / totalSpace) : 0;
+    // Rounded up: any use shows at least 1%
+    const int percentUsed = (totalSpace > 0) ? static_cast<int>((usedSpace * 100 + totalSpace - 1) / totalSpace) : 0;
 
     // Format the string with percentage
     snprintf(buffer, 64, "%.1f GB / %.1f GB (%d%%)", usedSpaceGB, totalSpaceGB, percentUsed);
@@ -795,6 +845,24 @@ const char* getStorageInfo(const std::string& storageType) {
 
 
 void unpackDeviceInfo() {
+#ifdef __SWITCH2__
+    // No spl, Hekate or fuse access on Switch 2 (from okaihen's Ultrahand port).
+    SetSysFirmwareVersion fw{};
+    if (R_SUCCEEDED(setsysGetFirmwareVersion(&fw))) {
+        snprintf(hosVersion, sizeof(hosVersion), "%u.%u.%u", fw.major, fw.minor, fw.micro);
+    } else {
+        snprintf(hosVersion, sizeof(hosVersion), "20.x");
+    }
+    snprintf(amsVersion, sizeof(amsVersion), "kaiHEN");   // (package ams_version checks)
+    readKaihenVersion(kaihenVersion, sizeof(kaihenVersion));
+    usingEmunand = false;
+    hekateVersion = UNAVAILABLE_SELECTION;
+    const std::string ns2LoaderVer = cleanVersionLabel(loaderInfo);
+    ovlloaderVersion = ns2LoaderVer.empty() ? UNAVAILABLE_SELECTION : ns2LoaderVer;
+    memorySize = "12 GB LPDDR5X";   // every Switch 2: 2 x 6 GB (SK hynix, Samsung or Micron)
+    is8GBEnabled = true;
+    return;
+#endif
     u64 packed_version;
     splGetConfig((SplConfigItem)2, &packed_version);
     getMemoryType(packed_version, memoryVendor, memoryModel, memorySize);   // unknown: left as they are
@@ -983,6 +1051,9 @@ static std::string resolveWildcardFromKnownPath(
  * the controllers.
  */
 [[gnu::noinline]] void powerOffAllControllers() {
+#ifdef __SWITCH2__
+    return;
+#else
     Result rc;
     static s32 g_connected_count = 0;
     static BtdrvAddress g_addresses[8] = {};
@@ -1017,6 +1088,7 @@ static std::string resolveWildcardFromKnownPath(
     
     // Exit Bluetooth manager
     btmExit();
+#endif
 }
 
 

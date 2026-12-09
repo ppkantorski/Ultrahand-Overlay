@@ -24,7 +24,14 @@ $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/de
 endif
 
 TOPDIR ?= $(CURDIR)
+
+# Switch 2 build (libounce, loaded by kaiHEN's nx-ovlloader): make SWITCH2=1,
+# or make -f Makefile.switch2
+ifeq ($(SWITCH2),1)
+include $(DEVKITPRO)/libounce/switch2_rules
+else
 include $(DEVKITPRO)/libnx/switch_rules
+endif
 
 
 #---------------------------------------------------------------------------------
@@ -71,7 +78,11 @@ include ${TOPDIR}/lib/libultrahand/ultrahand.mk
 #---------------------------------------------------------------------------------
 # options for code generation
 #---------------------------------------------------------------------------------
+ifeq ($(SWITCH2),1)
+ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
+else
 ARCH := -march=armv8-a+simd+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+endif
 
 CFLAGS := -g -Wall -Os -ffunction-sections -fdata-sections -flto \
           -fuse-linker-plugin -fomit-frame-pointer -finline-small-functions \
@@ -106,6 +117,17 @@ CFLAGS += -DUSING_LOGGING_DIRECTIVE=1
 # Exception wrap utilization (for smaller compilation size)
 CFLAGS += -DUSE_EXCEPTION_WRAP=1
 
+# Switch 2: the VI2 backend (libtesla's vi2_*.cpp) draws the overlay in place of vi.
+# Downloads use devkitPro's Switch 1 curl and mbedtls (switch2_rules keeps the Switch 1
+# portlibs on the path; they use only the C library and libnx's sockets, which libounce
+# has). NO_DOWNLOADS=1 builds without them (downloads then fail at once).
+ifeq ($(SWITCH2),1)
+CFLAGS += -DULTRAHAND_OUNCE_BACKEND=1
+ifeq ($(NO_DOWNLOADS),1)
+CFLAGS += -DULTRAHAND_NO_CURL=1
+endif
+endif
+
 # Requires USE_EXCEPTION_WRAP and inclusion of exception_wrap.hpp in main
 LDFLAGS += -Wl,-wrap,__cxa_throw \
            -Wl,-wrap,_Unwind_Resume \
@@ -118,10 +140,21 @@ LDFLAGS += -Wl,-wrap,__cxa_throw \
 CXXFLAGS := $(CFLAGS) -std=c++23 -Wno-dangling-else -ffast-math -fno-finite-math-only -fno-unwind-tables -fno-asynchronous-unwind-tables 
 
 ASFLAGS := $(ARCH)
+ifeq ($(SWITCH2),1)
+LDFLAGS += -specs=$(LIBNX)/switch.specs $(ARCH) -Wl,-Map,$(notdir $*.map)
+# libounce_core is libounce without mimalloc, whose fixed costs do not fit the few
+# MB an overlay has (allocations failed and glyphs went missing with -lnx).
+ifeq ($(NO_DOWNLOADS),1)
+LIBS := -lz -lminizip -lounce_core -lm
+else
+LIBS := -lcurl -lz -lminizip -lmbedtls -lmbedx509 -lmbedcrypto -lounce_core -lm
+endif
+else
 LDFLAGS += -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,-Map,$(notdir $*.map)
 
 # Essential libraries for Ultrahand Overlay
 LIBS := -lcurl -lz -lminizip -lmbedtls -lmbedx509 -lmbedcrypto -lnx
+endif
 
 CXXFLAGS += -fno-exceptions -ffunction-sections -fdata-sections -fno-rtti
 LDFLAGS += -Wl,--as-needed -Wl,--gc-sections
@@ -186,8 +219,17 @@ export VPATH := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 
 export DEPSDIR := $(CURDIR)/$(BUILD)
 
-CFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
-CPPFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
+# Switch 2 leaves out Switch 1's reboot-to-payload code (common/switch2_payload_stubs.cpp
+# stands in). The Switch 2 sources (libtesla's vi2_*.cpp, the stubs) are empty without
+# SWITCH2, so a Switch 1 build needs nothing left out.
+ifeq ($(SWITCH2),1)
+PLATFORM_EXCLUDE := ams_bpc.c payload.cpp reboot_to_payload.c rtc_r2p.cpp
+else
+PLATFORM_EXCLUDE :=
+endif
+
+CFILES := $(filter-out $(PLATFORM_EXCLUDE),$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
+CPPFILES := $(filter-out $(PLATFORM_EXCLUDE),$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp))))
 SFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 BINFILES := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 

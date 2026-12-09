@@ -1,0 +1,5 @@
+# Switch 2 build of Ultrahand Overlay (libounce, loaded by kaiHEN's nx-ovlloader).
+# The same as: make SWITCH2=1
+SWITCH2 := 1
+export SWITCH2
+include Makefile
