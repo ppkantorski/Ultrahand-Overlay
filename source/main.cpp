@@ -9931,14 +9931,7 @@ public:
  * @param argv An array of C-style strings representing command-line arguments.
  * @return The application's exit code.
  */
-#ifdef ULTRAHAND_OUNCE_BACKEND
-extern "C" void uhOunceInitServices(void);
-extern "C" void uhOunceExitServices(void);
-extern "C" int ultrahandOunceMain(int argc, char* argv[]) {
-    uhOunceInitServices();
-#else
 int main(int argc, char* argv[]) {
-#endif
     ult::openCommandInvokedCallback = captureOpenReturnContext;
 
     for (u8 arg = 0; arg < argc; arg++) {
@@ -9966,11 +9959,5 @@ int main(int argc, char* argv[]) {
             }
         }
     }
-#ifdef ULTRAHAND_OUNCE_BACKEND
-    const int rc = tsl::loop<Overlay, tsl::impl::LaunchFlags::None>(argc, argv);
-    uhOunceExitServices();
-    return rc;
-#else
     return tsl::loop<Overlay, tsl::impl::LaunchFlags::None>(argc, argv);
-#endif
 }
