@@ -844,6 +844,53 @@ const char* getStorageInfo(const std::string& storageType) {
 
 
 
+#ifdef __SWITCH2__
+// Switch 2 memory (every console: 12 GB LPDDR5X, 2 x 6 GB of SK hynix, Samsung or Micron). spl's
+// DRAM ID is 0 there, so the vendor is inferred from the top memory (EMC) clock the system offers,
+// which follows the chips' rating: 3200 MHz Samsung, 3750 MHz Micron (LPDDR5X-7500), 4200 MHz
+// SK hynix. The data rate is twice that clock (two transfers per cycle).
+//
+// Read once per launch, when the device info page or a {memory_vendor} placeholder first needs it:
+// clkrst is opened, asked, and closed at once (nothing held; on Switch 2 every lookup goes through
+// HEN's one SM session, so no session is kept from the system's other users). If clkrst is refused
+// or offers no rates, the size stays without a rate and the vendor unavailable.
+static void readSwitch2MemoryInfo() {
+    static std::atomic<bool> s_done{false};
+    static std::mutex s_lock;
+    if (s_done.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> guard(s_lock);
+    if (s_done.load(std::memory_order_relaxed)) return;
+
+    u32 topHz = 0;
+    if (R_SUCCEEDED(clkrstInitialize())) {
+        ClkrstSession emc{};
+        if (R_SUCCEEDED(clkrstOpenSession(&emc, PcvModuleId_EMC, 3))) {
+            u32 rates[32] = {};
+            s32 count = 0;
+            PcvClockRatesListType type{};
+            // (a Range list is {min, max}: its top is still the largest)
+            if (R_SUCCEEDED(clkrstGetPossibleClockRates(&emc, rates, 32, &type, &count)))
+                for (s32 i = 0; i < count && i < 32; ++i)
+                    topHz = std::max(topHz, rates[i]);
+            clkrstCloseSession(&emc);
+        }
+        clkrstExit();
+    }
+
+    if (topHz) {
+        const u32 mhz = (topHz + 500000u) / 1000000u;
+        memorySize = "12 GB LPDDR5X " + ult::to_string(2u * mhz) + " Mbps";
+        // Within 25 MHz of a known top clock (the vendor names as Switch 1's list spells them)
+        static constexpr struct { u32 mhz; const char* vendor; } kTops[] = {
+            { 3200, "Samsung" }, { 3750, "Micron" }, { 4200, "Hynix" },
+        };
+        for (const auto& t : kTops)
+            if (mhz + 25u >= t.mhz && mhz <= t.mhz + 25u) { memoryVendor = t.vendor; break; }
+    }
+    s_done.store(true, std::memory_order_release);
+}
+#endif
+
 void unpackDeviceInfo() {
 #ifdef __SWITCH2__
     // No spl, Hekate or fuse access on Switch 2 (from okaihen's Ultrahand port).
@@ -3365,7 +3412,11 @@ namespace {
                 value = parseValueFromIniSection(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, DEFAULT_LANG_STR);
                 if (value.empty()) value = "en";
                 break;
+        #ifdef __SWITCH2__
+            case 1:  readSwitch2MemoryInfo(); value = memoryVendor; break;
+        #else
             case 1:  value = memoryVendor; break;
+        #endif
             case 2:  value = memoryModel; break;
             case 3:  value = is8GBEnabled ? "8" : "4"; break;
             case 4:  value = amsVersion; break;

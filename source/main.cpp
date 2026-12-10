@@ -1564,6 +1564,12 @@ private:
     static inline tsl::elm::ToggleListItem* s_dynamicLogoItem = nullptr;
     // Menu settings: Root Package First's toggle while that page is up (shown locked under Inline Packages)
     static inline tsl::elm::ToggleListItem* s_rootPackageFirstItem = nullptr;
+#ifdef __SWITCH2__
+    // Feature Settings' HiDPI toggle ([ultrahand] hidpi in config.ini, off by default). The
+    // renderer reads the key when the overlay starts (tesla.hpp, Renderer::init), so it applies
+    // from the next time Ultrahand (or any overlay) opens.
+    static inline bool s_useHidpi = false;
+#endif
 
     void createToggleListItem(tsl::elm::List* list, const std::string& title, bool& state, const char* iniKeyStr,
                               const bool invertLogic = false, const bool useReloadMenu = false, const bool useReloadMenu2 = false, const bool isMini = true) {
@@ -2218,13 +2224,14 @@ public:
         #ifdef __SWITCH2__
             // Switch 2: its development codename (as on Switch 1: Icosa, Iowa, Hoag, Aula) and
             // NVIDIA's custom T239 ("Drake"); the product model above is Switch 1's list.
-            // The memory's vendor and model can't be read yet (spl:mig's DRAM ID is 0 on the
-            // console tested): shown as unavailable.
+            // The memory's rate and vendor come from its top clock (readSwitch2MemoryInfo); its
+            // model can't be read (spl:mig's DRAM ID is 0): shown as unavailable.
             (void)modelRev;
+            readSwitch2MemoryInfo();
             tableData = {
                 {HARDWARE, "OunceTegra T239 (Drake)"},
                 {MEMORY, memorySize},
-                {"└ " + VENDOR, UNAVAILABLE_SELECTION},
+                {"└ " + VENDOR, memoryVendor},
                 {"└ " + MODEL, UNAVAILABLE_SELECTION},
                 {STORAGE, usingEmunand ? "emuMMC" : "sysMMC"}
             };
@@ -3093,6 +3100,9 @@ public:
                 { &OPAQUE_SCREENSHOTS, &useOpaqueScreenshots, "opaque_screenshots", true, 0 },
             #endif
                 { &NTP_SYNC_DOWNLOADS, &useAutoNTPSync,       "auto_ntp_sync",      true, 0 },
+            #ifdef __SWITCH2__   // drawn at 672x1080 (1.5x); applies from the next time Ultrahand opens
+                { &HIDPI,              &s_useHidpi,           "hidpi",              false, 0 },
+            #endif
             };
             addHeader(list, MENU_SETTINGS);
             addToggleRows(list, &ultrahandSection, kUserGuide);
