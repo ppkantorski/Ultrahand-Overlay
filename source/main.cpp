@@ -149,6 +149,7 @@ constexpr std::string_view BACKGROUND_PATTERN = ";background="; // true or false
 constexpr std::string_view BG_COLOR_PATTERN = ";bg_color="; // rgb888 hex, e.g. "#RRGGBB" or "RRGGBB"
 constexpr std::string_view BORDER_PATTERN = ";border="; // true or false
 constexpr std::string_view HEADER_INDENT_PATTERN = ";header_indent="; // true or false
+constexpr std::string_view HEADER_PATTERN = ";header="; // true: the table counts as a header (default false)
 constexpr std::string_view ALIGNMENT_PATTERN = ";alignment=";
 constexpr std::string_view WRAPPING_MODE_PATTERN = ";wrapping_mode="; // "none", "char", "word", "auto" (auto = char for CJK text, word otherwise)
 constexpr std::string_view WRAPPING_INDENT_PATTERN = ";wrapping_indent="; // true or false
@@ -292,6 +293,53 @@ static const std::vector<std::string>& packageFolders() {
 // A package besides the root one is installed
 static bool hasInstalledPackages() {
     return !packageFolders().empty();
+}
+
+// The root package has a section ("[...]" line) at all: an empty one draws nothing. Read again only
+// when the file changes (its time and size).
+static bool rootPackageHasSections() {
+    static time_t s_mtime = -1;
+    static off_t s_size = -1;
+    static bool s_has = false;
+    struct stat st;
+    const std::string path = PACKAGE_PATH + PACKAGE_FILENAME;
+    if (stat(path.c_str(), &st) != 0) return false;
+    if (st.st_mtime == s_mtime && st.st_size == s_size) return s_has;
+    s_mtime = st.st_mtime;
+    s_size = st.st_size;
+    s_has = false;
+    if (FILE* f = fopen(path.c_str(), "r")) {
+        char line[1024];   // (as loadOptionsFromIni reads it: "[name]", the whole line)
+        while (!s_has && fgets(line, sizeof(line), f)) {
+            size_t len = strlen(line);
+            while (len && (line[len - 1] == '\n' || line[len - 1] == '\r')) --len;
+            s_has = len > 2 && line[0] == '[' && line[len - 1] == ']';
+        }
+        fclose(f);
+    }
+    return s_has;
+}
+
+// The packages list shows something: a package that isn't hidden, or with hidden ones shown, the
+// Hidden tab (packages.ini is read only with Show Hidden off)
+static bool packagesListed() {
+    const std::vector<std::string>& folders = packageFolders();
+    if (folders.empty()) return false;
+    if (!hideHidden) return true;          // all hidden: their Hidden tab
+    auto packagesIniData = getParsedDataFromIniFile(PACKAGES_INI_FILEPATH);
+    for (const auto& name : folders) {
+        const auto it = packagesIniData.find(name);
+        if (it == packagesIniData.end()) return true;
+        const auto hide = it->second.find(HIDE_STR);
+        if (hide == it->second.end() || hide->second != TRUE_STR) return true;
+    }
+    return false;
+}
+
+// The packages page has something on it: the root package's sections, or (not inline) the
+// packages list. Without, there is no second page.
+static bool packagesPageHasContent() {
+    return rootPackageHasSections() || (!useInlinePackages && packagesListed());
 }
 
 // The package whose lang/<language>.json is in the translation cache (empty: none)
@@ -1848,6 +1896,7 @@ private:
 public:
     // Scroll memory: one place per settings page
     size_t pageKey() const override { return pageKeyOf(dropdownSelection); }
+    bool logoActive() const override { return useHomeShortcut && dropdownSelection.empty(); }   // Home Shortcut, main page only
 
     UltrahandSettingsMenu(const std::string& selection = {}) : dropdownSelection(selection) {
         lastSelectedListItemFooter.clear();
@@ -3448,6 +3497,7 @@ private:
 public:
     // Scroll memory: one place per overlay or package settings page
     size_t pageKey() const override { return pageKeyOf(entryName, entryMode, dropdownSelection); }
+    bool logoActive() const override { return false; }   // overlay / package settings and their dropdowns
 
     SettingsMenu(const std::string& name, const std::string& mode, const std::string& title = {}, const std::string& version = {}, const std::string& selection = {}, bool _requiresAMS110Handling = false)
         : entryName(name), entryMode(mode), title(title), version(version), dropdownSelection(selection), requiresAMS110Handling(_requiresAMS110Handling) {
@@ -4182,6 +4232,7 @@ private:
     }
 
 public:
+    bool logoActive() const override { return false; }
     ScriptOverlay(std::vector<std::vector<std::string>>&& cmds, const std::string& file, const std::string& key = {},
         const std::string& fromMenu = {}, bool tableMode = false, const std::string& _lastPackageHeader = {}, bool showWidget = false)
         : commands(cmds), filePath(file), specificKey(key), tableMode(tableMode), lastPackageHeader(_lastPackageHeader), showWidget(showWidget) {
@@ -4276,9 +4327,13 @@ public:
         const std::string packageVersion = isFromMainMenu ? "" : packageRootLayerVersion;
 
 
-        auto* rootFrame = new tsl::elm::OverlayFrame(packageName,
-           !lastPackageHeader.empty() ? lastPackageHeader + "?Ultrahand Script" : (packageVersion.empty() ? CAPITAL_ULTRAHAND_PROJECT_NAME + " Script" : packageVersion + " "+DIVIDER_SYMBOL+" " + CAPITAL_ULTRAHAND_PROJECT_NAME + " Script"),
-           noClickableItems);
+        // The root package's (its pages' too): Ultrahand's logo and widget at the top, as on its
+        // own pages (SelectionOverlay does the same)
+        auto* rootFrame = (filePath == PACKAGE_PATH)
+            ? new tsl::elm::OverlayFrame(CAPITAL_ULTRAHAND_PROJECT_NAME, versionLabel, noClickableItems)
+            : new tsl::elm::OverlayFrame(packageName,
+                !lastPackageHeader.empty() ? lastPackageHeader + "?Ultrahand Script" : (packageVersion.empty() ? CAPITAL_ULTRAHAND_PROJECT_NAME + " Script" : packageVersion + " "+DIVIDER_SYMBOL+" " + CAPITAL_ULTRAHAND_PROJECT_NAME + " Script"),
+                noClickableItems);
 
         rootFrame->setContent(list);
         if (showWidget)
@@ -4688,6 +4743,7 @@ private:
 public:
     // Scroll memory: one place per selection list
     size_t pageKey() const override { return pageKeyOf(filePath, specificKey); }
+    bool logoActive() const override { return false; }
 
     SelectionOverlay(const std::string& path, const std::string& key, const std::string& footerKey, const std::string& _lastPackageHeader, const std::vector<std::vector<std::string>>& commands, bool showWidget = false)
         : filePath(path), specificKey(key), specifiedFooterKey(footerKey), lastPackageHeader(_lastPackageHeader), selectionCommands(commands), showWidget(showWidget) {
@@ -6047,6 +6103,21 @@ static void openTrackbarScript(const std::vector<std::vector<std::string>>& comm
     tsl::changeTo<ScriptOverlay>(std::move(modifiedCmds), packagePath, keyName, isFromMainMenu ? "main" : "package", false, lastPackageHeader, showWidget);
 }
 
+// A table that counts as a header: ;mode=table with ;header=true (read as the section's own
+// lines are: the last ;mode= / ;header= counts, the flag by its leading true / false)
+static bool isHeaderTable(const std::vector<std::vector<std::string>>& commands) {
+    bool table = false, header = false;
+    for (const auto& cmd : commands) {
+        if (cmd.empty()) continue;
+        const std::string& name = cmd[0];
+        if (name.size() > MODE_PATTERN_LEN && name.compare(0, MODE_PATTERN_LEN, MODE_PATTERN) == 0)
+            table = name.compare(MODE_PATTERN_LEN, std::string::npos, TABLE_STR) == 0;
+        else
+            parseBoolFlag(name, HEADER_PATTERN, header);
+    }
+    return table && header;
+}
+
 // returns if there are or are not cickable items.
 bool drawCommandsMenu(
     tsl::elm::List* list,
@@ -6131,7 +6202,7 @@ bool drawCommandsMenu(
     bool inEristaSection, inMarikoSection;
     bool _inEristaSection, _inMarikoSection;
     
-    bool hideTableBackground, useHeaderIndent;
+    bool hideTableBackground, useHeaderIndent, tableIsHeader;
     size_t tableStartGap, tableEndGap, tableColumnOffset, tableSpacing;
     std::string tableSectionTextColor, tableInfoTextColor, tableAlignment;
     std::string tableWrappingMode;
@@ -6200,6 +6271,7 @@ bool drawCommandsMenu(
         usingBottomPivot = false;
         hideTableBackground = false;
         useHeaderIndent = false;
+        tableIsHeader = false;
         tableStartGap = 20;
         tableEndGap = 9+2;
         tableColumnOffset = 164;
@@ -6501,7 +6573,7 @@ bool drawCommandsMenu(
                     
                     
                     continue;
-                } else if (i == 0) {
+                } else if (i == 0 && !isHeaderTable(commands)) {   // (a header-styled table is the header)
                     // Add a section break with small text to indicate the "Commands" section
                     addHeader(list, COMMANDS);
                     lastPackageHeader = COMMANDS;
@@ -6649,6 +6721,7 @@ bool drawCommandsMenu(
                                 }
                                 if (parseBoolFlag(commandName, HOLD_PATTERN, isHold)) continue;
                                 if (parseBoolFlag(commandName, HEADER_INDENT_PATTERN, useHeaderIndent)) continue;
+                                if (parseBoolFlag(commandName, HEADER_PATTERN, tableIsHeader)) continue;
                                 break;
                                 
                             case 'p':
@@ -6923,12 +6996,18 @@ bool drawCommandsMenu(
                     trackbarStart = resolveMenuValue(trackbarValue, commands, trackbarValueAt, packagePath);
 
                 if (commandMode == TABLE_STR) {
-                    if (useHeaderIndent) {
+                    // A header table (;header_indent=true, or ;header=true without the bar on the left):
+                    // laid out as a category header
+                    const bool headerLayout = useHeaderIndent || tableIsHeader;
+                    if (headerLayout) {
                         tableColumnOffset = 164;
                         tableStartGap = tableEndGap = 17; // for perfect alignment for header tables
                         isScrollableTable = false;
                         lastPackageHeader = getFirstSectionText(tableData, packagePath);
                     }
+                    // ;header=true: counts as the last header, as one drawn by an empty section (an
+                    // empty section of the same name after it, ending a [*submenu], draws no header)
+                    if (tableIsHeader) lastSection = optionName;
 
                     if (usingTopPivot) {
                         if (list->getLastIndex() == 0)
@@ -6938,7 +7017,7 @@ bool drawCommandsMenu(
                     }
 
                     addTable(list, tableData, packagePath, tableColumnOffset, tableStartGap, tableEndGap, tableSpacing,
-                        tableSectionTextColor, tableInfoTextColor, tableInfoTextColor, tableAlignment, hideTableBackground, useHeaderIndent, isPolling, isScrollableTable, tableWrappingMode, useWrappingIndent, tableBgColor, tableDrawBorder);
+                        tableSectionTextColor, tableInfoTextColor, tableInfoTextColor, tableAlignment, hideTableBackground, headerLayout, isPolling, isScrollableTable, tableWrappingMode, useWrappingIndent, tableBgColor, tableDrawBorder, useHeaderIndent);
                     tableData.clear();
 
                     if (usingBottomPivot) {
@@ -7504,6 +7583,7 @@ private:
 public:
     // Scroll memory: one place per package page and submenu
     size_t pageKey() const override { return pageKeyOf(packagePath, dropdownSection, currentPage); }
+    bool logoActive() const override { return false; }   // dropdowns / forwarders: the logo is no button
 
     /**
      * @brief Constructs a `PackageMenu` instance for a specific sub-menu path.
@@ -8299,6 +8379,7 @@ private:
     bool useOverlayLaunchArgs = false;
     std::string hiddenMenuMode, dropdownSection;
     bool hiddenPage = false;   // this is a Hidden list
+    bool singlePage = false;   // one page: Single Page, or nothing for the packages page (createUI)
     std::vector<std::pair<std::string, bool>> listNames;   // the overlay / package items and Hidden tabs in order (true: overlays)
 
     // The settings key on listNames[index]: the items to land on if it's gone on the way back
@@ -8349,6 +8430,7 @@ public:
     // Scroll memory: one place each for Overlays, Packages and their Hidden lists
     // (hiddenPage, since going back clears hiddenMenuMode before the swap)
     size_t pageKey() const override { return pageKeyOf(menuMode, dropdownSection) ^ hiddenPage; }
+    bool logoActive() const override { return dropdownSection.empty(); }   // the overlays / packages lists only
 
     /**
      * @brief Constructs a `MainMenu` instance.
@@ -8453,6 +8535,15 @@ public:
         }
     
         menuMode = !hiddenMenuMode.empty() ? hiddenMenuMode : currentMenu;
+
+        // The main lists: one page also when the packages page would have nothing on it (an empty
+        // root package, and inline or no package listed), and that page isn't shown
+        singlePage = useSinglePage;
+        if (!singlePage && !inHiddenMode.load(std::memory_order_acquire) && hiddenMenuMode.empty() &&
+            dropdownSection.empty() && !packagesPageHasContent()) {
+            singlePage = true;
+            if (menuMode == PACKAGES_STR) menuMode = currentMenu = OVERLAYS_STR;
+        }
         
         auto* list = new tsl::elm::List();
         bool noClickableItems = false;
@@ -8479,8 +8570,9 @@ public:
         }
     
         // The packages page's footer name: "Controls" when it holds only the root package's commands
-        packagesPageIsControls.store(useInlinePackages || !hasInstalledPackages(), std::memory_order_relaxed);
-        auto* rootFrame = new tsl::elm::OverlayFrame(CAPITAL_ULTRAHAND_PROJECT_NAME, versionLabel, noClickableItems, useSinglePage ? "" : menuMode+hiddenMenuMode+dropdownSection, "", "", "");
+        // (inline, or no package listed: none installed, or all hidden with Show Hidden off)
+        packagesPageIsControls.store(useInlinePackages || !packagesListed(), std::memory_order_relaxed);
+        auto* rootFrame = new tsl::elm::OverlayFrame(CAPITAL_ULTRAHAND_PROJECT_NAME, versionLabel, noClickableItems, singlePage ? "" : menuMode+hiddenMenuMode+dropdownSection, "", "", "");
         STARTUP_MARK("frame + wallpaper");
     #if USING_LIVE_LOGGING_DIRECTIVE
         {
@@ -9298,7 +9390,7 @@ public:
                         (!onTrack ? !(keysHeld & ~KEY_RIGHT & ALL_KEYS_MASK) : !(keysHeld & ~KEY_RIGHT & ~KEY_R & ALL_KEYS_MASK));
                     const bool wantLeft  = !onLeftPage && (keysDown & KEY_LEFT) &&
                         (!onTrack ? !(keysHeld & ~KEY_LEFT & ALL_KEYS_MASK) : !(keysHeld & ~KEY_LEFT & ~KEY_R & ALL_KEYS_MASK));
-                    if (!useSinglePage && !isTouching && slideCondition && (wantRight || wantLeft)) {
+                    if (!singlePage && !isTouching && slideCondition && (wantRight || wantLeft)) {
                         {
                             //bool expected = false;
                             //if (tsl::elm::s_swapPending.compare_exchange_strong(

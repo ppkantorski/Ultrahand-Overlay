@@ -64,7 +64,7 @@ endif
 #---------------------------------------------------------------------------------
 APP_TITLE	:= Ultrahand
 APP_AUTHOR	:= ppkantorski
-APP_VERSION	:= 2.6.5
+APP_VERSION	:= 2.6.6
 TARGET		:= ovlmenu
 BUILD		:= build
 SOURCES		:= source common

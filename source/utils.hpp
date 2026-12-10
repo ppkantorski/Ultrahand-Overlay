@@ -1665,8 +1665,10 @@ void drawTable(
     bool useWrappedTextIndent        = false,
     const std::string& packagePath          = "",
     const std::string& bgColor              = DEFAULT_STR,
-    bool drawBorder                  = true
+    bool drawBorder                  = true,
+    bool headerBar                   = true    // with useHeaderIndent: the header's bar on the left
 ) {
+    const bool drawBar = useHeaderIndent && headerBar;
     // Prebuild initial buffers
     std::vector<std::string> cacheExpSec, cacheExpInfo;
     std::vector<s32>         cacheYOff;
@@ -1728,7 +1730,7 @@ void drawTable(
             }
 
             // Minimal branching, maximum cache efficiency
-            if (useHeaderIndent) {
+            if (drawBar) {
                 if (!ult::useSwitch2Style) renderer->drawRect(x-2 +5, y, 4, 22, renderer->aWithOpacity(tsl::headerSeparatorColor));
                 else renderer->drawRoundedRectSingleThreaded(x-2 +5, y, 4, 22, 1, renderer->aWithOpacity(tsl::headerSeparatorColor));
             }
@@ -1739,7 +1741,7 @@ void drawTable(
             const auto dividerColor = (tsl::textSeparatorColor);
             
             const size_t count = cacheExpSec.size();
-            const s32 baseX = (useHeaderIndent) ? x+12+5: x + 12 +1;
+            const s32 baseX = drawBar ? x+12+5: x + 12 +1;
 
             // ── Viewport culling ──────────────────────────────────────────────
             // TableDrawer::draw calls enableScissoring(0, 88, w, FramebufferHeight-163)
@@ -1842,7 +1844,8 @@ void addTable(
     const std::string&                     wrappingMode                = "none",
     const bool&                            useWrappedTextIndent        = false,
     const std::string&                     tableBgColor                = DEFAULT_STR,
-    const bool&                            tableDrawBorder             = true
+    const bool&                            tableDrawBorder             = true,
+    const bool&                            headerBar                   = true
 ) {
     std::vector<std::string> sectionLines, infoLines;
     drawTable(
@@ -1852,7 +1855,7 @@ void addTable(
         tableSectionTextColor, tableInfoTextColor, tableInfoTextHighlightColor,
         tableAlignment, hideTableBackground, useHeaderIndent,
         isPolling, isScrollable, wrappingMode, useWrappedTextIndent,
-        packagePath, tableBgColor, tableDrawBorder
+        packagePath, tableBgColor, tableDrawBorder, headerBar
     );
 }
 
