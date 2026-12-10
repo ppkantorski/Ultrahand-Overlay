@@ -5154,10 +5154,15 @@ static bool runCheckCommand(std::string_view name, const std::vector<std::string
         // [!]ipc_exists <SERVICE_NAME>: registered (smGetServiceOriginal never blocks on an
         // unregistered name)
         if (cmdSize >= 2) {
+        #if defined(__SWITCH2__)
+            // A plugin publishing that service (HEN's list): no sm lookup, see module_funcs.hpp
+            setCommandResult(ult::module::serviceExists(cmd[1]) != negate);
+        #else
             Handle handle = INVALID_HANDLE;
             const bool registered = R_SUCCEEDED(smGetServiceOriginal(&handle, smEncodeName(cmd[1].c_str())));
             if (registered) svcCloseHandle(handle);
             setCommandResult(registered != negate);
+        #endif
         }
         return true;
     }
@@ -5169,6 +5174,12 @@ static bool runCheckCommand(std::string_view name, const std::vector<std::string
         return true;
     }
     if (name == "module_exists" || name == "module_is_active") {
+    #if defined(__SWITCH2__)
+        // [!]module_exists / module_is_active <plugin name> (/kaihen/plugins/<name>.nso)
+        setCommandResult(cmdSize >= 2 && ((name == "module_exists" ? ult::module::exists(cmd[1])
+                                                                    : ult::module::isActive(cmd[1])) != negate));
+        return true;
+    #endif
         setCommandResult(cmdSize >= 2 && ((name == "module_exists" ? moduleExists(parseTid(cmd[1]))
                                                                     : moduleIsActive(parseTid(cmd[1]))) != negate));
         return true;
@@ -5512,11 +5523,18 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
             if (commandName == "ipc-exec") {
                 // ipc-exec <SERVICE_NAME> <ENUM_CMD>
                 // Sends a void->void IPC command. Success = dispatch accepted.
+                // Switch 2: <SERVICE_NAME> is a plugin's published service (module_funcs.hpp)
                 if (cmdSize >= 3) {
                     const u32 enumCmd = static_cast<u32>(ult::stoi(cmd[2]));
+                #if defined(__SWITCH2__)
+                    commandSuccess.store(
+                        R_SUCCEEDED(ult::module::serviceExec(cmd[1], enumCmd)),
+                        std::memory_order_release);
+                #else
                     commandSuccess.store(
                         R_SUCCEEDED(ipcDispatch(cmd[1].c_str(), enumCmd)),
                         std::memory_order_release);
+                #endif
                 } else {
                     setCommandFailed();
                 }
@@ -5586,6 +5604,24 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                 //                      force-kill fallback for dynamic modules.
                 // Refuses start/stop of static modules with no graceful contract.
                 // <TID>: bare 16-hex-char folder name or 0x-prefixed program ID.
+            #if defined(__SWITCH2__)
+                // Switch 2: module start | stop | force-stop | restart | force-restart <name>,
+                // <name> a kaiHEN plugin's file name (/kaihen/plugins/<name>.nso). Through HEN
+                // (module_funcs.hpp): stop asks the plugin to close, then ends it after 5 s.
+                if (cmdSize >= 3) {
+                    const std::string& subcmd = cmd[1];
+                    const std::string& plugin = cmd[2];
+                    if (subcmd == "start")              setCommandResult(ult::module::start(plugin));
+                    else if (subcmd == "stop")          setCommandResult(ult::module::stop(plugin));
+                    else if (subcmd == "force-stop")    setCommandResult(ult::module::stop(plugin, true));
+                    else if (subcmd == "restart")       setCommandResult(ult::module::restart(plugin));
+                    else if (subcmd == "force-restart") setCommandResult(ult::module::restart(plugin, true));
+                    else setCommandFailed();
+                } else {
+                    setCommandFailed();
+                }
+                return;
+            #endif
                 if (cmdSize >= 3) {
                     const std::string& subcmd = cmd[1];
                     const char* tidCStr = cmd[2].c_str();
@@ -6076,9 +6112,9 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
 // of the form "<mode> <args...>" with these modes:
 //
 //   path_exists       <path>
-//   ipc_exists        <service_name>
-//   module_exists     <TID>
-//   module_is_active  <TID>
+//   ipc_exists        <service_name>   (Switch 2: a plugin's published service)
+//   module_exists     <TID>            (Switch 2: a plugin name, e.g. sys-tune)
+//   module_is_active  <TID>            (Switch 2: a plugin name)
 //   matching_txt_line     <path> <line>
 //   matching_hex_val      <path> <offset> <hex>
 //   matching_hex_val_custom <path> <ascii_pattern> <offset> <hex>
@@ -6331,21 +6367,34 @@ inline bool evaluateMenuCondition(std::string condition, const std::string& pack
     if (mode == "ipc_exists") {
         const std::string service = nextToken();
         if (service.empty()) return false;
+    #if defined(__SWITCH2__)
+        // A plugin publishing that service (HEN's list): no sm lookup, see module_funcs.hpp
+        return negate ^ ult::module::serviceExists(service);
+    #else
         Handle handle = INVALID_HANDLE;
         const bool registered = R_SUCCEEDED(
             smGetServiceOriginal(&handle, smEncodeName(service.c_str())));
         if (registered) svcCloseHandle(handle);
         return negate ^ registered;
+    #endif
     }
     if (mode == "module_exists") {
         const std::string tid = nextToken();
         if (tid.empty()) return false;
+    #if defined(__SWITCH2__)
+        return negate ^ ult::module::exists(tid);     // (a plugin name on Switch 2)
+    #else
         return negate ^ moduleExists(parseTid(tid));
+    #endif
     }
     if (mode == "module_is_active") {
         const std::string tid = nextToken();
         if (tid.empty()) return false;
+    #if defined(__SWITCH2__)
+        return negate ^ ult::module::isActive(tid);   // (a plugin name on Switch 2)
+    #else
         return negate ^ moduleIsActive(parseTid(tid));
+    #endif
     }
     if (mode == "matching_txt_line") {
         std::string path = nextToken();
