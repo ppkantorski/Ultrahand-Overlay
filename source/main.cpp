@@ -2220,9 +2220,23 @@ public:
 
             // Get system memory info
             u64 RAM_Used_system_u = 0, RAM_Total_system_u = 0;
-        #ifndef __SWITCH2__   // svcGetSystemInfo is not allowed for a Switch 2 plugin
+        #ifndef __SWITCH2__
             svcGetSystemInfo(&RAM_Used_system_u, 1, INVALID_HANDLE, 2);
             svcGetSystemInfo(&RAM_Total_system_u, 0, INVALID_HANDLE, 2);
+        #else
+            // svcGetSystemInfo is not allowed for a Switch 2 plugin. The kernel reports this
+            // process's total memory as what it uses plus what is still free in its resource
+            // limit, which is the System limit shared by the system services: so total less
+            // used is the system memory still free, near what Switch 1 reads from the pool.
+            {
+                u64 total = 0, used = 0;
+                if (R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)) &&
+                    R_SUCCEEDED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) &&
+                    total > used) {
+                    RAM_Total_system_u = total;
+                    RAM_Used_system_u  = used;
+                }
+            }
         #endif
             
             char ramString[24];
@@ -2232,19 +2246,22 @@ public:
             [[maybe_unused]] const char* ramColor = freeRamMB >= 9.0f ? "healthy_ram" : (freeRamMB >= 5.0f ? "neutral_ram" : "bad_ram");
             
             auto* systemMemoryHeader = new tsl::elm::CategoryHeader(SYSTEM_RAM);
-        #ifndef __SWITCH2__
-            systemMemoryHeader->setValue(ramString, getRawColor(ramColor, tsl::infoTextColor));
-        #else
-            // No system memory reading on Switch 2 (svcGetSystemInfo is not allowed): say so
-            // rather than "0.00 MB free".
-            systemMemoryHeader->setValue(UNAVAILABLE_SELECTION, tsl::infoTextColor);
+        #ifdef __SWITCH2__
+            if (!RAM_Total_system_u)   // no reading: say so rather than "0.00 MB free"
+                systemMemoryHeader->setValue(UNAVAILABLE_SELECTION, tsl::infoTextColor);
+            else
         #endif
+            systemMemoryHeader->setValue(ramString, getRawColor(ramColor, tsl::infoTextColor));
             list->addItem(systemMemoryHeader);
             
         #ifdef __SWITCH2__
-            // nx-ovlloader's heap is fixed (it can't be set from here): shown, not a slider.
-            // The loader's heap starts at the heap region and ends with the overlay's own heap.
+            // Switch 2: the slider sets nx-ovlloader's whole heap (heap_size.bin), which the
+            // loader (2 MB), this overlay's file (~2 MB) and the 1080p display buffers
+            // (~16.6 MB) share; Ultrahand gets the rest. 26 MB leaves it the 4 MB minimum;
+            // the top is kept to 44 MB, as the heap comes out of the system pool. On exit the
+            // loader resizes its heap (no restart) and reopens the menu.
             {
+                // The loader's heap starts at the heap region and ends with the overlay's own heap.
                 u64 heapRegion = 0;
                 u64 loaderHeap = 0;
                 if (envHasHeapOverride() &&
@@ -2252,10 +2269,81 @@ public:
                     const u64 end = reinterpret_cast<u64>(envGetHeapOverrideAddr()) + envGetHeapOverrideSize();
                     if (end > heapRegion) loaderHeap = end - heapRegion;
                 }
-                auto* loaderItem = new tsl::elm::ListItem("nx-ovlloader");
-                loaderItem->setValue(loaderHeap ? std::to_string((loaderHeap + (512u << 10)) >> 20) + " MB"
-                                                : UNAVAILABLE_SELECTION);
-                list->addItem(loaderItem);
+                const u32 currentMB = static_cast<u32>((loaderHeap + (512u << 10)) >> 20);
+
+                if (!currentMB) {
+                    auto* loaderItem = new tsl::elm::ListItem(OVERLAY_MEMORY);
+                    loaderItem->setValue(UNAVAILABLE_SELECTION);
+                    list->addItem(loaderItem);
+                } else {
+                    std::vector<u32> sizesMB = {26, 28, 30, 32, 36, 40, 44};
+                    // The size in use is always listed (the loader steps down if the system refused one).
+                    if (std::find(sizesMB.begin(), sizesMB.end(), currentMB) == sizesMB.end())
+                        sizesMB.insert(std::upper_bound(sizesMB.begin(), sizesMB.end(), currentMB), currentMB);
+
+                    std::vector<std::string> labels;
+                    labels.reserve(sizesMB.size());
+                    for (const u32 mb : sizesMB)
+                        labels.push_back(std::to_string(mb) + " MB");
+
+                    auto* heapTrackbar = new tsl::elm::NamedStepTrackBarV2(
+                        OVERLAY_MEMORY, "", labels,
+                        nullptr, nullptr, {}, "",
+                        false, false
+                    );
+                    u8 initialStep = 0;
+                    for (u8 i = 0; i < sizesMB.size(); ++i)
+                        if (sizesMB[i] == currentMB) { initialStep = i; break; }
+
+                    auto lastSliderMB = std::make_shared<u32>(currentMB);
+                    const bool haveFreeRam = RAM_Total_system_u != 0;
+                    heapTrackbar->setSimpleCallback([this, systemMemoryHeader, freeRamMB, haveFreeRam,
+                                                     lastSliderMB, sizesMB, currentMB](s16 value, s16 index) {
+                        if (index < 0 || static_cast<size_t>(index) >= sizesMB.size()) return;
+                        const u32 newMB = sizesMB[index];
+                        const u32 previousMB = *lastSliderMB;
+                        if (newMB == previousMB) return;
+                        *lastSliderMB = newMB;
+
+                        // The free figure as it will be with the new heap, as on Switch 1.
+                        const float freeAfterHeapMB = freeRamMB + static_cast<float>(currentMB) - static_cast<float>(newMB);
+                        const auto updateRamDisplay = [&]() {
+                            if (!haveFreeRam) return;
+                            char buf[24];
+                            snprintf(buf, sizeof(buf), "%.2f MB %s", freeAfterHeapMB, FREE.c_str());
+                            const char* color = freeAfterHeapMB >= 9.0f ? "healthy_ram" : (freeAfterHeapMB >= 5.0f ? "neutral_ram" : "bad_ram");
+                            systemMemoryHeader->setValue(buf, getRawColor(color, tsl::infoTextColor));
+                        };
+
+                        // Refuse growing into the last 5 MB the system has free, as on Switch 1.
+                        constexpr float SAFETY_MARGIN_MB = 5.0f;
+                        if (haveFreeRam && newMB > currentMB &&
+                            static_cast<float>(newMB - currentMB) > freeRamMB - SAFETY_MARGIN_MB) {
+                            updateRamDisplay();
+                            if (tsl::notification)
+                                tsl::notification->showNow(NOTIFY_HEADER + NOT_ENOUGH_MEMORY, 23);
+                            this->exitOnBack = false;
+                            return;
+                        }
+
+                        setOverlayHeapSize(static_cast<OverlayHeapSize>(mbToBytes(newMB)));
+                        this->exitOnBack = (newMB != currentMB);
+                        updateRamDisplay();
+                        // Below 32 MB Ultrahand has 8 MB or less after the display buffers:
+                        // no full colour (and below 28 MB, no wallpaper). One notice each time
+                        // the slider crosses 32 MB, down or back up.
+                        constexpr u32 fullQualityMB = 32;
+                        if (tsl::notification) {
+                            if (previousMB >= fullQualityMB && newMB < fullQualityMB)
+                                tsl::notification->showNow(NOTIFY_HEADER + IMAGE_QUALITY_DEGRADED, 23);
+                            else if (previousMB < fullQualityMB && newMB >= fullQualityMB)
+                                tsl::notification->showNow(NOTIFY_HEADER + IMAGE_QUALITY_RESTORED, 23);
+                        }
+                    });
+                    heapTrackbar->setProgress(initialStep);
+                    heapTrackbar->disableClickAnimation();
+                    list->addItem(heapTrackbar);
+                }
             }
         #else
             // Overlay Memory options: 4 / 6 / 8 / 10 MB always, plus the custom size
