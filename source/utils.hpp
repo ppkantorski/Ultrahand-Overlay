@@ -2072,11 +2072,25 @@ void drawDevImage(tsl::gfx::Renderer* renderer, s32 minX, s32 maxX) {
  * directories.
  */
 
-bool isDangerousCombination(const std::string& originalPath) {
+bool isDangerousCombination(const std::string& rawPath) {
     // Early exit: Check for double wildcards first (cheapest check)
-    if (originalPath.find("**") != std::string::npos) {
+    if (rawPath.find("**") != std::string::npos) {
         return true;
     }
+    
+    // Never on a protected path itself (the SD card's root, a top-level system folder, ...:
+    // see ult::isProtectedPath; the delete or move would refuse it as well)
+    if (ult::isProtectedPath(rawPath)) {
+        return true;
+    }
+    
+    // Compared in lower case (FAT ignores case: "sdmc:/NINTENDO/save/" is "sdmc:/Nintendo/save/"),
+    // a leading "/" as the SD card's
+    std::string originalPath;
+    originalPath.reserve(rawPath.size() + 5);
+    if (!rawPath.empty() && rawPath[0] == '/') originalPath = "sdmc:";
+    for (const char c : rawPath)
+        originalPath += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
     
     // Early exit: Check if path contains wildcards at all
     const bool hasWildcards = originalPath.find('*') != std::string::npos;
@@ -2105,31 +2119,37 @@ bool isDangerousCombination(const std::string& originalPath) {
     struct FolderInfo {
         const char* path;
         size_t length;
+        constexpr FolderInfo(const char* p) : path(p), length(std::char_traits<char>::length(p)) {}
     };
     
+    // (lower case, as the path above; lengths counted by the compiler: written by hand they
+    // were one or two off for most of these, and those rules never matched)
     static constexpr FolderInfo albumFolders[] = {
-        {"sdmc:/Nintendo/Album/", 20},
-        {"sdmc:/emuMMC/RAW1/Nintendo/Album/", 33}
+        {"sdmc:/nintendo/album/"},
+        {"sdmc:/emummc/raw1/nintendo/album/"}
     };
     
     static constexpr FolderInfo ultraProtectedFolders[] = {
-        {"sdmc:/Nintendo/Contents/", 23},
-        {"sdmc:/Nintendo/save/", 18},
-        {"sdmc:/emuMMC/RAW1/Nintendo/Contents/", 36},
-        {"sdmc:/emuMMC/RAW1/Nintendo/save/", 31}
+        {"sdmc:/nintendo/contents/"},
+        {"sdmc:/nintendo/save/"},
+        {"sdmc:/emummc/raw1/nintendo/contents/"},
+        {"sdmc:/emummc/raw1/nintendo/save/"}
     };
     
     static constexpr FolderInfo restrictedWildcardFolders[] = {
-        {"sdmc:/config/", 13},
-        {"sdmc:/bootloader/", 18},
-        {"sdmc:/atmosphere/", 18},
-        {"sdmc:/switch/", 14}
+        {"sdmc:/config/"},
+        {"sdmc:/bootloader/"},
+        {"sdmc:/atmosphere/"},
+        {"sdmc:/switch/"},
+    #if defined(__SWITCH2__)
+        {"sdmc:/kaihen/"},
+    #endif
     };
     
     static constexpr FolderInfo protectedFolders[] = {
-        {"sdmc:/Nintendo/", 16},
-        {"sdmc:/emuMMC/", 13},
-        {"sdmc:/emuMMC/RAW1/", 18}
+        {"sdmc:/nintendo/"},
+        {"sdmc:/emummc/"},
+        {"sdmc:/emummc/raw1/"}
     };
     
     // 3) Check other always dangerous patterns (cheap string searches)
