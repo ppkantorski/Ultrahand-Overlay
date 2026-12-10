@@ -2166,16 +2166,23 @@ public:
             
             // Hardware and storage info - clear() is cheap, reuses capacity
             tableData.clear();
-        #ifdef __SWITCH2__   // no model or memory vendor / model reading on Switch 2 yet
+        #ifdef __SWITCH2__
+            // Switch 2: its development codename (as on Switch 1: Icosa, Iowa, Hoag, Aula) and
+            // NVIDIA's custom T239 ("Drake"); the product model above is Switch 1's list.
+            // The memory's vendor and model can't be read yet (spl:mig's DRAM ID is 0 on the
+            // console tested): shown as unavailable.
             (void)modelRev;
             tableData = {
+                {HARDWARE, "OunceTegra T239 (Drake)"},
                 {MEMORY, memorySize},
+                {"└ " + VENDOR, UNAVAILABLE_SELECTION},
+                {"└ " + MODEL, UNAVAILABLE_SELECTION},
                 {STORAGE, usingEmunand ? "emuMMC" : "sysMMC"}
             };
-            {   // internal storage (UFS on Switch 2); left out if it can't be read
+            {   // internal storage: UFS on Switch 2 (eMMC on Switch 1); left out if it can't be read
                 const std::string internal = getStorageInfo("emmc");
                 if (!internal.empty())
-                    tableData.push_back({"└ sysMMC", internal});
+                    tableData.push_back({"└ UFS", internal});
             }
             tableData.push_back({"└ SD Card", getStorageInfo("sdmc")});
         #else
@@ -3033,7 +3040,9 @@ public:
                 { &SHOW_UNSUPPORTED, &hideUnsupported, "hide_unsupported", false, kInvert | kReloadMenu | kReloadMenu2 },
             };
             static const ToggleRow kFeatures[] = {
+            #ifndef __SWITCH2__   // (Switch 2: screenshots can't include the overlay, see vi2_backend.cpp)
                 { &OPAQUE_SCREENSHOTS, &useOpaqueScreenshots, "opaque_screenshots", true, 0 },
+            #endif
                 { &NTP_SYNC_DOWNLOADS, &useAutoNTPSync,       "auto_ntp_sync",      true, 0 },
             };
             addHeader(list, MENU_SETTINGS);
