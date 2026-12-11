@@ -149,6 +149,7 @@
     "MODEL": "Model",
     "STORAGE": "Storage",
     "INCOMPATIBLE_WARNING": "Incompatible on AMS v1.10+",
+    "SWITCH2_INCOMPATIBLE": "Incompatible on Switch 2",
     "OVERLAY_DOES_NOT_EXIST": "Overlay does not exist!",
     "SYSTEM_RAM": "System RAM",
     "FREE": "free",

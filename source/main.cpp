@@ -1395,6 +1395,8 @@ private:
     void handleSelection(tsl::elm::List* list, const Container& items, const std::string& defaultItem, const std::string& iniKey, const std::string& targetMenu) {
         
         const bool isComboMenu = (targetMenu == KEY_COMBO_STR);
+        // Reset so a selection left over from a previous page is never the one cleared
+        lastSelectedListItem = nullptr;
         std::string mappedItem;
         for (const auto& item : items) {
             mappedItem = item;
@@ -1418,6 +1420,8 @@ private:
                     if (isComboMenu) {
                         // Also set it in tesla config
                         setIniFileValue(TESLA_CONFIG_INI_PATH, TESLA_STR, iniKey, item);
+                        // Combo is now set explicitly, so the first menu combo press must not overwrite it
+                        updateMenuCombos = false;
 
                         // Remove this key combo from any overlays using it (both key_combo and mode_combos)
                         removeKeyComboFromOthers(item, "");
@@ -2021,6 +2025,8 @@ public:
             addHeader(list, KEY_COMBO);
             std::string defaultCombo = parseValueFromIniSection(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, KEY_COMBO_STR);
             trim(defaultCombo);
+            // Fresh install (no key_combo stored yet): mark the default combo, since it is the one in use
+            if (defaultCombo.empty()) defaultCombo = defaultCombos[0];
             handleSelection(list, defaultCombos, defaultCombo, KEY_COMBO_STR, KEY_COMBO_STR);
         } else if (dropdownSelection == "languageMenu") {
             // Language names and their codes (lang/<code>.json), in menu order.
@@ -3718,7 +3724,7 @@ public:
                     list->addItem(item);
                 }
                 //if (!hideForceSupport && requiresLNY2 && requiresAMS110Handling) {
-                if (requiresLNY2 && requiresAMS110Handling) {
+                if (forceSupportAllowed && requiresLNY2 && requiresAMS110Handling) {
                     createAndAddToggleListItem(list, FORCE_AMS110_SUPPORT,
                         false, "force_support", getValue("force_support"), settingsIniPath, entryName, true);
                 }
@@ -8232,13 +8238,14 @@ struct ListInfoCache {
         fclose(f);
         // "UHOC", u32 version 1, u32 count, then per entry: str file, s64 size, u64 created,
         // u64 modified, u8 flags (1 = ULTR, 2 = LNY2), str name, str version (str = u16 len + bytes)
+        // (Switch 2 uses version 3: flag 1 = ULTR or ULTR2, flag 2 = ULTR2)
         size_t pos = 0;
         bool ok = true;
         auto take = [&](void* dst, size_t n) { if (!ok || pos + n > buf.size()) { ok = false; return; } memcpy(dst, buf.data() + pos, n); pos += n; };
         auto takeStr = [&](std::string& out) { u16 len = 0; take(&len, 2); if (!ok || pos + len > buf.size()) { ok = false; return; } out.assign(reinterpret_cast<const char*>(buf.data() + pos), len); pos += len; };
         char magic[4] = {}; u32 version = 0, count = 0;
         take(magic, 4); take(&version, 4); take(&count, 4);
-        ok = ok && memcmp(magic, "UHOC", 4) == 0 && version == 1 && count < 4096;
+        ok = ok && memcmp(magic, "UHOC", 4) == 0 && version == kOverlayCacheVersion && count < 4096;
         std::map<std::string, DiskEntry> parsed;
         for (u32 i = 0; ok && i < count; ++i) {
             std::string file; DiskEntry e{}; u8 flags = 0;
@@ -8269,7 +8276,7 @@ struct ListInfoCache {
         std::vector<u8> buf;
         auto put = [&](const void* src, size_t n) { const u8* p = static_cast<const u8*>(src); buf.insert(buf.end(), p, p + n); };
         auto putStr = [&](const std::string& str) { const u16 len = static_cast<u16>(std::min<size_t>(str.size(), 0xFFFF)); put(&len, 2); put(str.data(), len); };
-        const u32 version = 1, count = static_cast<u32>(disk.size());
+        const u32 version = kOverlayCacheVersion, count = static_cast<u32>(disk.size());
         put("UHOC", 4); put(&version, 4); put(&count, 4);
         for (const auto& [file, e] : disk) {
             const u8 flags = (e.ultr ? 1 : 0) | (e.lny2 ? 2 : 0);
@@ -8733,8 +8740,8 @@ public:
                     
                     if (isHidden) {
                         if (!hideUnsupported || !requiresLNY2 || 
-                            usingLNY2(OVERLAY_PATH + overlayFileName) || 
-                            getValueOrDefault(it->second, "force_support", FALSE_STR) == TRUE_STR) {
+                            overlaySupported(OVERLAY_PATH + overlayFileName) || 
+                            (forceSupportAllowed && getValueOrDefault(it->second, "force_support", FALSE_STR) == TRUE_STR)) {
                             drawHiddenTab = true;
                         }
                     }
@@ -8747,7 +8754,8 @@ public:
                         const std::string& starred = getValueOrDefault(it->second, STAR_STR, FALSE_STR);
                         const std::string& assignedName = listName(overlayTranslations, overlayName);
                         const std::string& assignedVersion = overlayVersion;
-                        const bool forceAMS110Support = getValueOrDefault(it->second, "force_support", FALSE_STR) == TRUE_STR;
+                        const bool forceAMS110Support = forceSupportAllowed &&
+                            getValueOrDefault(it->second, "force_support", FALSE_STR) == TRUE_STR;
     
                         // Build entry key with single allocation
                         overlayEntryKey = (starred == TRUE_STR ? "-1:" : "") + priority + assignedName + ':' + 
@@ -8913,7 +8921,11 @@ public:
                         
                         } else {
                             if (tsl::notification) {
+                            #ifdef __SWITCH2__
+                                tsl::notification->showNow(ult::NOTIFY_HEADER+SWITCH2_INCOMPATIBLE, 22);
+                            #else
                                 tsl::notification->showNow(ult::NOTIFY_HEADER+INCOMPATIBLE_WARNING, 22);
+                            #endif
                             }
                             
                             return true;
