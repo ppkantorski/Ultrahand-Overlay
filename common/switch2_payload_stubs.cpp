@@ -4,7 +4,6 @@
 #ifdef __SWITCH2__
 #include "payload.hpp"
 
-
 namespace Payload {
 
 void StageUsbPdTeardown() {}
