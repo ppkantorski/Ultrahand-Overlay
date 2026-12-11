@@ -2123,7 +2123,7 @@ public:
             PackageHeader overlayHeader;
             overlayHeader.title = "Ultrahand Overlay";
             // e.g. "2.6.0 | nx-ovlloader 2.0.3" (display only)
-            overlayHeader.version = std::string(APP_VERSION) + " " + DIVIDER_SYMBOL + " nx-ovlloader " + cleanVersionLabel(loaderInfo);
+            overlayHeader.version = std::string(APP_VERSION) + " " + DIVIDER_SYMBOL + " nx-ovlloader " + loaderVersion();
             overlayHeader.creator = "ppkantorski";
             overlayHeader.about = ULTRAHAND_ABOUT;
             overlayHeader.credits = ULTRAHAND_CREDITS_START+"WerWolv, HookedBehemoth, B3711, ComplexNarrative, ssky, MasaGratoR, meha,"+ULTRAHAND_CREDITS_END;
@@ -9584,7 +9584,7 @@ public:
 
 // Extract the settings initialization logic into a separate method
 void initializeSettingsAndDirectories() {
-    versionLabel = cleanVersionLabel(APP_VERSION) + " " + DIVIDER_SYMBOL + " " + loaderTitle + " " + cleanVersionLabel(loaderInfo);
+    versionLabel = cleanVersionLabel(APP_VERSION) + " " + DIVIDER_SYMBOL + " " + loaderTitle + " " + loaderVersion();
 
     // Create necessary directories
     // (FLAGS_PATH and ASSETS_PATH are covered by their notifications/ subfolders:

@@ -914,7 +914,7 @@ void unpackDeviceInfo() {
     readKaihenVersion(kaihenVersion, sizeof(kaihenVersion));
     usingEmunand = false;
     hekateVersion = UNAVAILABLE_SELECTION;
-    const std::string ns2LoaderVer = cleanVersionLabel(loaderInfo);
+    const std::string ns2LoaderVer = loaderVersion();   // (its plugin header, else its loader info)
     ovlloaderVersion = ns2LoaderVer.empty() ? UNAVAILABLE_SELECTION : ns2LoaderVer;
     memorySize = "12 GB LPDDR5X";   // every Switch 2: 2 x 6 GB (SK hynix, Samsung or Micron)
     is8GBEnabled = true;
