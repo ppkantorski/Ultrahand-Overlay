@@ -113,7 +113,6 @@ static bool triggerMenuReload2 = false;
 static size_t nestedMenuCount = 0;
 
 // Command mode globals
-static const std::array<std::string_view, 3> commandSystems = {DEFAULT_STR, ERISTA_STR, MARIKO_STR};
 static const std::array<std::string_view, 3> commandRAMSizes = {DEFAULT_STR, "4", "8"};
 static const std::array<std::string_view, 11> commandModes = {DEFAULT_STR, HOLD_STR, SLOT_STR, TOGGLE_STR, OPTION_STR, FORWARDER_STR, TEXT_STR, TABLE_STR, TRACKBAR_STR, STEP_TRACKBAR_STR, NAMED_STEP_TRACKBAR_STR};
 static const std::array<std::string_view, 6> commandGroupings = {DEFAULT_STR, "split", "split2", "split3", "split4", "split5"};
@@ -1569,10 +1568,15 @@ private:
     // Menu settings: Root Package First's toggle while that page is up (shown locked under Inline Packages)
     static inline tsl::elm::ToggleListItem* s_rootPackageFirstItem = nullptr;
 #ifdef __SWITCH2__
-    // Feature Settings' HiDPI toggle ([ultrahand] hidpi in config.ini, off by default). The
+    // Feature Settings' HiDPI Mode toggle ([ultrahand] hidpi in config.ini, on by default). The
     // renderer reads the key when the overlay starts (tesla.hpp, Renderer::init), so it applies
     // from the next time Ultrahand (or any overlay) opens.
     static inline bool s_useHidpi = false;
+    // Feature Settings' On Lock Screen toggle ([ultrahand] on_lock_screen, off by default). Off:
+    // on the lock screen nothing is drawn, overlays take no input (the open combo, C hold and
+    // swipe included) and notifications wait until it is passed (vi2_backend.cpp, lockScreenUp).
+    // Read when an overlay starts.
+    static inline bool s_onLockScreen = false;
 #endif
 
     void createToggleListItem(tsl::elm::List* list, const std::string& title, bool& state, const char* iniKeyStr,
@@ -2326,8 +2330,10 @@ public:
         #ifdef __SWITCH2__
             // Switch 2: the slider sets nx-ovlloader's whole heap (heap_size.bin), which the
             // loader (2 MB), this overlay's file (~2 MB) and the 1080p display buffers
-            // (~16.6 MB) share; Ultrahand gets the rest. 26 MB leaves it the 4 MB minimum;
-            // the top is kept to 44 MB, as the heap comes out of the system pool. On exit the
+            // (~16.6 MB) share; Ultrahand gets the rest. The bottom is 32 MB: below it
+            // Ultrahand has 8 MB or less, no full colour and too little for 1080p wallpapers
+            // (nx-ovlloader ignores a smaller heap_size.bin and stays at its 32 MB). The top is
+            // kept to 44 MB, as the heap comes out of the system pool. On exit the
             // loader resizes its heap (no restart) and reopens the menu.
             {
                 // The loader's heap starts at the heap region and ends with the overlay's own heap.
@@ -2345,7 +2351,7 @@ public:
                     loaderItem->setValue(UNAVAILABLE_SELECTION);
                     list->addItem(loaderItem);
                 } else {
-                    std::vector<u32> sizesMB = {26, 28, 30, 32, 36, 40, 44};
+                    std::vector<u32> sizesMB = {32, 36, 40, 44};
                     // The size in use is always listed (the loader steps down if the system refused one).
                     if (std::find(sizesMB.begin(), sizesMB.end(), currentMB) == sizesMB.end())
                         sizesMB.insert(std::upper_bound(sizesMB.begin(), sizesMB.end(), currentMB), currentMB);
@@ -3107,7 +3113,8 @@ public:
             #endif
                 { &NTP_SYNC_DOWNLOADS, &useAutoNTPSync,       "auto_ntp_sync",      true, 0 },
             #ifdef __SWITCH2__   // drawn at 672x1080 (1.5x); applies from the next time Ultrahand opens
-                { &HIDPI,              &s_useHidpi,           "hidpi",              false, 0 },
+                { &HIDPI,              &s_useHidpi,           "hidpi",              true,  0 },
+                { &ON_LOCK_SCREEN,     &s_onLockScreen,       "on_lock_screen",     false, 0 },
             #endif
             };
             addHeader(list, MENU_SETTINGS);
@@ -4783,8 +4790,8 @@ public:
         toggleStateCondition.clear();
         globalSourceType.clear();
     
-        bool inEristaSection = false;
-        bool inMarikoSection = false;
+        bool inSystemBlock = false;
+        bool systemBlockMatches = false;
         std::string currentSection = GLOBAL_STR;
 
         // Track all source file paths for placeholder replacement
@@ -4814,20 +4821,14 @@ public:
 
             const std::string& commandName = cmd[0]; // Now assigns to string_view - no copy
     
-            // Keep original case-insensitive logic
-            if (stringToLowercase(commandName) == "erista:") {
-                inEristaSection = true;
-                inMarikoSection = false;
-                continue;
-            } else if (stringToLowercase(commandName) == "mariko:") {
-                inEristaSection = false;
-                inMarikoSection = true;
+            // System block markers (erista:, mariko:, nx:, ounce:), case-insensitive
+            if (const int marker = systemBlockMarker(commandName); marker >= 0) {
+                inSystemBlock = true;
+                systemBlockMatches = marker;
                 continue;
             }
     
-            if ((inEristaSection && !inMarikoSection && usingErista) || 
-                (!inEristaSection && inMarikoSection && usingMariko) || 
-                (!inEristaSection && !inMarikoSection)) {
+            if (!inSystemBlock || systemBlockMatches) {
                 
                 // visibility_condition is resolved at package-menu render time.
                 // toggle_state_condition is stored and evaluated per source row in createUI.
@@ -6215,8 +6216,8 @@ bool drawCommandsMenu(
     bool useSelection;
     size_t pos;
     
-    bool inEristaSection, inMarikoSection;
-    bool _inEristaSection, _inMarikoSection;
+    bool inSystemBlock, systemBlockMatches;
+    bool _inSystemBlock, _systemBlockMatches;
     
     bool hideTableBackground, useHeaderIndent, tableIsHeader;
     size_t tableStartGap, tableEndGap, tableColumnOffset, tableSpacing;
@@ -6598,36 +6599,22 @@ bool drawCommandsMenu(
                 }
             }
             
-            inEristaSection = false;
-            inMarikoSection = false;
+            inSystemBlock = false;
+            systemBlockMatches = false;
 
             // Initial processing of commands (DUPLICATE CODE)
             for (auto& cmd : commands) {
             
                 commandName = cmd[0];
                 
-                // Quick check for section markers
-                if (commandName.length() == 7) {
-                    if ((commandName[0] == 'e' || commandName[0] == 'E') && 
-                        commandName[1] == 'r' && commandName[2] == 'i' && 
-                        commandName[3] == 's' && commandName[4] == 't' && 
-                        commandName[5] == 'a' && commandName[6] == ':') {
-                        inEristaSection = true;
-                        inMarikoSection = false;
-                        continue;
-                    } else if ((commandName[0] == 'm' || commandName[0] == 'M') && 
-                               commandName[1] == 'a' && commandName[2] == 'r' && 
-                               commandName[3] == 'i' && commandName[4] == 'k' && 
-                               commandName[5] == 'o' && commandName[6] == ':') {
-                        inEristaSection = false;
-                        inMarikoSection = true;
-                        continue;
-                    }
+                // System block markers (erista:, mariko:, nx:, ounce:)
+                if (const int marker = systemBlockMarker(commandName); marker >= 0) {
+                    inSystemBlock = true;
+                    systemBlockMatches = marker;
+                    continue;
                 }
                 
-                if ((inEristaSection && !inMarikoSection && usingErista) || 
-                    (!inEristaSection && inMarikoSection && usingMariko) || 
-                    (!inEristaSection && !inMarikoSection)) {
+                if (!inSystemBlock || systemBlockMatches) {
                     
                     // Quick check: if starts with ';' and has at least one more char
                     if (commandName.length() > 1 && commandName[0] == ';') {
@@ -6638,9 +6625,12 @@ bool drawCommandsMenu(
                             case 's':
                                 if (parseBoolFlag(commandName, SHOW_LABEL_PATTERN, trackbarShowLabel)) continue;
                                 if (commandName.compare(0, SYSTEM_PATTERN_LEN, SYSTEM_PATTERN) == 0) {
+                                    // A list such as "nx, !erista" is split into arguments at its spaces
                                     commandSystem = commandName.substr(SYSTEM_PATTERN_LEN);
-                                    if (std::find(commandSystems.begin(), commandSystems.end(), commandSystem) == commandSystems.end())
-                                        commandSystem = commandSystems[0];
+                                    for (size_t j = 1; j < cmd.size(); ++j) {
+                                        commandSystem += ' ';
+                                        commandSystem += cmd[j];
+                                    }
                                     continue;
                                 }
 
@@ -6985,9 +6975,7 @@ bool drawCommandsMenu(
                 footer = commandFooter;
 
             skipSystem = false;
-            if (commandSystem == ERISTA_STR && !usingErista) {
-                skipSystem = true;
-            } else if (commandSystem == MARIKO_STR && !usingMariko) {
+            if (!systemMatches(commandSystem)) {
                 skipSystem = true;
             } else if (commandRAMSize == "4" && is8GBEnabled) {
                 skipSystem = true;
@@ -7088,8 +7076,8 @@ bool drawCommandsMenu(
                 } else if (commandMode == NAMED_STEP_TRACKBAR_STR) {
                     std::vector<std::string> entryList = {};
                     
-                    _inEristaSection = false;
-                    _inMarikoSection = false;
+                    _inSystemBlock = false;
+                    _systemBlockMatches = false;
                     
                     for (auto it = commands.begin(); it != commands.end(); /* no increment here */) {
                         auto& cmd = *it;
@@ -7100,20 +7088,14 @@ bool drawCommandsMenu(
                         
                         commandName = cmd[0];
                         
-                        if (commandName == "erista:") {
-                            _inEristaSection = true;
-                            _inMarikoSection = false;
-                            it = commands.erase(it);
-                            continue;
-                        }
-                        else if (commandName == "mariko:") {
-                            _inEristaSection = false;
-                            _inMarikoSection = true;
+                        if (const int marker = systemBlockMarker(commandName); marker >= 0) {
+                            _inSystemBlock = true;
+                            _systemBlockMatches = marker;
                             it = commands.erase(it);
                             continue;
                         }
                     
-                        if ((_inEristaSection && usingMariko) || (_inMarikoSection && usingErista)) {
+                        if (_inSystemBlock && !_systemBlockMatches) {
                             it = commands.erase(it);
                             continue;
                         }
@@ -8158,6 +8140,7 @@ struct ListInfoCache {
     u32 epoch = ~0u, overlayEpoch = ~0u;
     std::map<std::string, OverlayInfo> overlays;                                  // by file name
     std::map<std::string, std::pair<std::string, std::string>> packages;          // by folder: title, version
+    std::map<std::string, bool> packageSupport;       // by folder: its ;system= allows this console
 
     struct DiskEntry { s64 size; u64 created, modified; std::string name, version; bool ultr, lny2; };
     std::map<std::string, DiskEntry> disk;            // overlays.cache, by file name
@@ -8346,9 +8329,14 @@ struct ListInfoCache {
         auto it = packages.find(packageName);
         if (it == packages.end()) {
             const PackageHeader h = getPackageHeaderFromIni(PACKAGE_PATH + packageName + "/" + PACKAGE_FILENAME);
+            packageSupport[packageName] = systemMatches(h.system);
             it = packages.emplace(packageName, std::make_pair(h.title, h.version)).first;
         }
         return it->second;
+    }
+    bool packageSupported(const std::string& packageName) {
+        package(packageName);
+        return packageSupport[packageName];
     }
 };
 static ListInfoCache listInfoCache;
@@ -8358,6 +8346,7 @@ static ListInfoCache listInfoCache;
 // is on. A failure in them doesn't count as the package's own.
 static void runPackageBootCommands(const std::string& packageFilePath, const std::string& packageIniName) {
     if (!isFile(packageFilePath + BOOT_PACKAGE_FILENAME)) return;
+    if (!systemMatches(getPackageHeaderFromIni(packageFilePath + PACKAGE_FILENAME).system)) return;
     bool useBootPackage = true;
     {
         const auto packagesIniData = getParsedDataFromIniFile(PACKAGES_INI_FILEPATH);
@@ -9121,6 +9110,11 @@ public:
 
             bool firstItem = true;
             for (const auto& taintedPackageName : packageSet) {
+                // (the name is the text after the last ':')
+                const bool packageUnsupported = !listInfoCache.packageSupported(taintedPackageName.substr(taintedPackageName.rfind(':') + 1));
+                if (hideUnsupported && packageUnsupported)
+                    continue;
+
                 if (firstItem) {
                     addListHeader(list, false);
                     firstItem = false;
@@ -9170,7 +9164,7 @@ public:
                     listItem->setValue(displayVersion, true);
                     listItem->setBaseValueColor(usePackageVersions ? tsl::ultPackageVersionTextColor : tsl::packageVersionTextColor);
                 }
-                listItem->setBaseTextColor(usePackageTitles ? tsl::ultPackageTextColor : tsl::packageTextColor);
+                listItem->setBaseTextColor(packageUnsupported ? tsl::warningTextColor : usePackageTitles ? tsl::ultPackageTextColor : tsl::packageTextColor);
                 listItem->disableClickAnimation();
 
                 // Combo return: position the cursor on the package the user was browsing.
@@ -9186,7 +9180,7 @@ public:
                 
                 const size_t listIndex = listNames.size();
                 listNames.emplace_back(displayName, false);
-                listItem->setClickListener([this, listIndex, packageFilePath, newStarred, packageName, newPackageName, packageVersion, displayVersion](s64 keys) {
+                listItem->setClickListener([this, listIndex, packageFilePath, newStarred, packageName, newPackageName, packageVersion, displayVersion, packageUnsupported](s64 keys) {
                     if (runningInterpreter.load(acquire)) return false;
                     
                     if (simulatedMenu.load(std::memory_order_acquire)) {
@@ -9197,6 +9191,16 @@ public:
                     const s64 cleanKeys = keys & ALL_KEYS_MASK;
                     
                     if (keys & KEY_A && cleanKeys == KEY_A && !(keys & ~KEY_A & ALL_KEYS_MASK)) {
+                        if (packageUnsupported) {
+                            if (tsl::notification) {
+                            #ifdef __SWITCH2__
+                                tsl::notification->showNow(ult::NOTIFY_HEADER+SWITCH2_INCOMPATIBLE, 22);
+                            #else
+                                tsl::notification->showNow(ult::NOTIFY_HEADER+SWITCH1_INCOMPATIBLE, 22);
+                            #endif
+                            }
+                            return true;
+                        }
                         inMainMenu.store(false, std::memory_order_release);
                         
                         runPackageBootCommands(packageFilePath, packageName);
@@ -9665,6 +9669,10 @@ void initializeSettingsAndDirectories() {
     ensureDefault("swipe_to_open",            TRUE_STR);
     ensureDefault("stick_navigation",          TRUE_STR);
     ensureDefault("opaque_screenshots",       TRUE_STR);
+    #ifdef __SWITCH2__
+    ensureDefault("hidpi",                    TRUE_STR);
+    ensureDefault("on_lock_screen",           FALSE_STR);
+    #endif
     ensureDefault("silence_notifications",    FALSE_STR);
     ensureDefault("notifications",            TRUE_STR);
     ensureDefault("notifications_hotkey",     TRUE_STR);
@@ -10025,7 +10033,9 @@ public:
             const std::string packageFilePath = PACKAGE_PATH + selectedPackage + "/";
             
             // Check if the package directory exists
-            if (isDirectory(packageFilePath)) {
+            // A package made for the other console falls back to the main menu, where it is marked
+            if (isDirectory(packageFilePath) &&
+                systemMatches(getPackageHeaderFromIni(packageFilePath + PACKAGE_FILENAME).system)) {
                 // GET PROPER PACKAGE TITLE AND VERSION (like main menu does)
                 PackageHeader packageHeader = getPackageHeaderFromIni(packageFilePath + PACKAGE_FILENAME);
                 

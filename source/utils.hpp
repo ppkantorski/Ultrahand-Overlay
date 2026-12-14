@@ -66,6 +66,73 @@ std::atomic<bool> usingErista{util::IsErista()};
 std::atomic<bool> usingMariko{util::IsMariko()};
 #endif
 
+// Whether one ;system= value names this console: nx (Switch 1), ounce (Switch 2),
+// erista or mariko (Switch 1 models). -1 for a value that is not one of these.
+inline int systemValueMatches(std::string_view value) {
+    auto is = [&](std::string_view name) {
+        if (value.size() != name.size()) return false;
+        for (size_t i = 0; i < name.size(); ++i)
+            if ((value[i] | 0x20) != name[i]) return false;
+        return true;
+    };
+#ifdef __SWITCH2__
+    constexpr bool onSwitch2 = true;
+#else
+    constexpr bool onSwitch2 = false;
+#endif
+    if (is("nx"))     return !onSwitch2;
+    if (is("ounce"))  return onSwitch2;
+    if (is("erista")) return usingErista.load(std::memory_order_relaxed);
+    if (is("mariko")) return usingMariko.load(std::memory_order_relaxed);
+    return -1;
+}
+
+// Whether a ;system= list allows this console. Values are separated by commas,
+// with or without spaces, and each can be negated with '!'. The list passes when
+// one of its plain values matches (or it has none) and none of its negated values
+// do: "nx, !erista" is Mariko only, "mariko, ounce" is Mariko or Switch 2. Empty
+// and unknown values are ignored, so a list without a known value allows all.
+inline bool systemMatches(std::string_view list) {
+    // Spaces, tabs and quotes around a value are not part of it
+    const auto trim = [](std::string_view& v) {
+        const auto pad = [](char c) { return c == ' ' || c == '\t' || c == '"' || c == '\''; };
+        while (!v.empty() && pad(v.front())) v.remove_prefix(1);
+        while (!v.empty() && pad(v.back())) v.remove_suffix(1);
+    };
+    bool hasPlain = false, plainMatched = false;
+    size_t pos = 0;
+    while (pos <= list.size()) {
+        size_t comma = list.find(',', pos);
+        if (comma == std::string_view::npos) comma = list.size();
+        std::string_view value = list.substr(pos, comma - pos);
+        pos = comma + 1;
+
+        trim(value);
+        const bool negated = !value.empty() && value.front() == '!';
+        if (negated) {
+            value.remove_prefix(1);
+            trim(value);
+        }
+
+        const int matched = systemValueMatches(value);
+        if (matched < 0) continue;
+        if (negated) {
+            if (matched) return false;
+        } else {
+            hasPlain = true;
+            plainMatched = plainMatched || matched;
+        }
+    }
+    return !hasPlain || plainMatched;
+}
+
+// A system block marker in a command list ("erista:", "mariko:", "nx:", "ounce:"):
+// -1 when the line is not one, otherwise whether the block applies to this console.
+inline int systemBlockMarker(const std::string& line) {
+    if (line.size() < 3 || line.back() != ':') return -1;
+    return systemValueMatches(std::string_view(line).substr(0, line.size() - 1));
+}
+
 // Device info globals
 static char amsVersion[12];
 static char hosVersion[12];
@@ -5259,7 +5326,7 @@ static bool runCheckCommand(std::string_view name, const std::vector<std::string
     }
     if (name == "module_exists" || name == "module_is_active") {
     #if defined(__SWITCH2__)
-        // [!]module_exists / module_is_active <plugin name> (/kaihen/plugins/<name>.nso)
+        // [!]module_exists / module_is_active <plugin name> (/kaihen/plugins/<name>/<name>.nso)
         setCommandResult(cmdSize >= 2 && ((name == "module_exists" ? ult::module::exists(cmd[1])
                                                                     : ult::module::isActive(cmd[1])) != negate));
         return true;
@@ -5709,8 +5776,9 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                 // <TID>: bare 16-hex-char folder name or 0x-prefixed program ID.
             #if defined(__SWITCH2__)
                 // Switch 2: module start | stop | force-stop | restart | force-restart <name>,
-                // <name> a kaiHEN plugin's file name (/kaihen/plugins/<name>.nso). Through HEN
-                // (module_funcs.hpp): stop asks the plugin to close, then ends it after 5 s.
+                // <name> a kaiHEN plugin's folder name (/kaihen/plugins/<name>/<name>.nso).
+                // Through HEN (module_funcs.hpp): stop asks the plugin to close, then ends it
+                // after 5 s. A static plugin (requires_reboot in its toolbox.json) is refused.
                 if (cmdSize >= 3) {
                     const std::string& subcmd = cmd[1];
                     const std::string& plugin = cmd[2];
@@ -6461,6 +6529,9 @@ inline bool evaluateMenuCondition(std::string condition, const std::string& pack
     if (negate) mode.erase(0, 1);
     if (mode.empty()) return true;
 
+    if (mode == "system") {
+        return negate ^ systemMatches(remainder());
+    }
     if (mode == "path_exists") {
         std::string path = nextToken();
         if (path.empty()) return false;

@@ -1,343 +1,110 @@
-# ☆ Ultrahand Overlay (HOS 16.0.0+)
-
+# Ultrahand Overlay (HOS 16.0.0+)
 [![platform](https://img.shields.io/badge/platform-Switch-898c8c?logo=C++.svg)](https://gbatemp.net/forums/nintendo-switch.283/?prefix_id=44)
 [![language](https://img.shields.io/badge/language-C++-ba1632?logo=C++.svg)](https://github.com/topics/cpp)
 [![GPLv2 License](https://img.shields.io/badge/license-GPLv2-189c11.svg)](https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html)
-[![Latest Version](https://img.shields.io/github/v/release/ppkantorski/Ultrahand-Overlay?label=latest&color=blue)](https://github.com/ppkantorski/Ultrahand-Overlay/releases/latest)
-[![GitHub Downloads](https://img.shields.io/github/downloads/ppkantorski/Ultrahand-Overlay/total?color=6f42c1)](https://somsubhra.github.io/github-release-stats/?username=ppkantorski&repository=Ultrahand-Overlay&page=1&per_page=300)
-[![HB App Store](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/ppkantorski/Ultrahand-Overlay/main/.github/hbappstore.json&label=hb%20app%20store&color=6f42c1)](https://hb-app.store/switch/UltrahandOverlay)
+[![Latest Version](https://img.shields.io/github/v/release/ppkantorski/Ultrahand-Overlay?label=latest%20version&color=blue)](https://github.com/ppkantorski/Ultrahand-Overlay/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/ppkantorski/Ultrahand-Overlay/total?color=6f42c1)](https://github.com/ppkantorski/Ultrahand-Overlay/graphs/traffic)
 [![GitHub issues](https://img.shields.io/github/issues/ppkantorski/Ultrahand-Overlay?color=222222)](https://github.com/ppkantorski/Ultrahand-Overlay/issues)
 [![GitHub stars](https://img.shields.io/github/stars/ppkantorski/Ultrahand-Overlay)](https://github.com/ppkantorski/Ultrahand-Overlay/stargazers)
 
-**Ultrahand Overlay** is a scriptable overlay menu for the Nintendo Switch. It opens with a hotkey from any game or application and comes with its own command language for managing files, configs and system settings.
+Create directories, manage files, and customize configurations effortlessly using simple ini files.
 
 [![Ultrahand Logo](.pics/banner.gif)](https://gbatemp.net/threads/ultrahand-overlay-the-fully-craft-able-overlay-executor.633560/)
 
-It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fork of [libtesla](https://github.com/WerWolv/libtesla), and replaces Tesla Menu directly. Existing Tesla overlays (`.ovl`) work as they are.
+Ultrahand Overlay is a [Tesla Menu](https://github.com/WerWolv/Tesla-Menu) replacement built from the ground up off of [libtesla](https://github.com/WerWolv/libtesla) that provides powerful C/C++ commands through the usage of its own [custom interpretive programming language](https://github.com/ppkantorski/Ultrahand-Overlay/wiki/Command-Reference) (similar to Shell/BASH).  It is a versatile tool that enables you to create and share custom command-based packages, providing enhanced functionality for managing settings, files and directories on your Nintendo Switch.
 
----
+With Ultrahand, you have the flexibility to customize and shape your file management system according to your needs, empowering you with greater control over your system configurations.
 
 ## Screenshots
-
 ![Slideshow](.pics/slideshow.gif)
-
----
 
 ## Features
 
-### For Users
-- Opens from any game with a hotkey or a swipe, without suspending the game
-- Launch and manage overlays and packages, each with its own key combo if you like
-- Install and run community packages from [Ultrahand Packages](https://github.com/ppkantorski/Ultrahand-Packages)
-- Change the volume, backlight, Airplane Mode and other system settings on the fly, with a master volume up to 150% (included audio patch) that can apply in handheld only, docked only or both
-- Live progress for downloads, copies and installs
-- Touch works everywhere: scrolling, tapping, long-tap and swipes
-- Home Shortcut: press `PLUS` (or tap the logo) in Settings to close Ultrahand and go HOME, or hold it for quick settings
-- Tools for restoring defaults, restoring the root package, cleaning the system INIs, dot cleaning the SD card and syncing the time over NTP
-- Layout options: packages listed under the overlays (Inline Packages), a single page, the root package first, or the pages swapped
-- Translate overlay and package names with a `lang` folder next to them
-- Themes and sound packs, with theme settings for the logo, text border, lines, selection highlight, versions and label colors
-- Wallpapers: still `.rgba` and `.png` or animated `.uaw`, each with its own exposure, brightness, highlights, shadows, contrast, black point, saturation, vibrance, warmth, tint and transparency
-    - [Wallpaper Designer](https://ppkantorski.github.io/Ultrahand-Wallpaper/) in the browser: crop, adjust and export `.rgba` wallpapers (448×720) ready to copy over
-- Frosted Glass: a blurred live view of the game behind the menu instead of a flat background, with blur, darkness and color settings. It also works while Atmosphere cheats are active (With AMS Cheats). Needs a 6 MB or larger heap
-- Full color wallpapers and glass with a 10 MB heap (4-bit color below that)
-- Notifications: packages and other sysmodules or apps can send messages to the overlay with JSON `.notify` files, with an optional Switch 2 style
+Ultrahand Overlay currently offers the following features:
 
-There are more and more overlays built on [libultrahand](https://github.com/ppkantorski/libultrahand), and all of them can be launched and managed from Ultrahand:
+- Create Directories:
+  - Effortlessly create directories on your SD card by specifying the directory path. Ultrahand will handle the creation process for you.
 
-| Overlay | Description | Creator(s) |
-|---|---|---|
-| [UltraGB](https://github.com/ppkantorski/UltraGB-Overlay) | Game Boy / GBC emulator running on top of any game | [ppkantorski](https://github.com/ppkantorski) |
-| [Tetris](https://github.com/ppkantorski/Tetris-Overlay) | Tetris as an overlay | [ppkantorski](https://github.com/ppkantorski) |
-| [sys-tune](https://github.com/ppkantorski/sys-tune) | Background music player | [HookedBehemoth](https://github.com/HookedBehemoth) |
-| [Status Monitor](https://github.com/ppkantorski/Status-Monitor-Overlay) | Live CPU/GPU/RAM, temperature, battery and clock stats | [masagrator](https://github.com/masagrator) |
-| [FPSLocker](https://github.com/ppkantorski/FPSLocker) | Custom FPS targets and display refresh rates for retail games | [masagrator](https://github.com/masagrator) |
-| [sys-clk](https://github.com/ppkantorski/sys-clk) | Per-game CPU/GPU/memory overclocking and underclocking | [retronx-team](https://github.com/retronx-team) |
-| [ovl-sysmodules](https://github.com/ppkantorski/ovl-sysmodules) | Turn system modules on and off and check memory use | [WerWolv](https://github.com/WerWolv) |
-| [QuickNTP](https://github.com/ppkantorski/QuickNTP) | One-tap NTP time sync | [WerWolv](https://github.com/WerWolv) & [nedex](https://github.com/nedex) |
-| [Fizeau](https://github.com/ppkantorski/Fizeau) | Color temperature, saturation, gamma and contrast | [averne](https://github.com/averne) |
-| [NX-FanControl](https://github.com/ppkantorski/NX-FanControl) | Custom fan curve | [Zathawo](https://github.com/Zathawo) |
+- Copy Files or Directories:
+  - Easily copy files or directories from one location to another on your SD card. Just provide the source and destination paths, and Ultrahand will seamlessly handle the copying process.
 
-For more, see [Ultrahand Overlays](https://github.com/ppkantorski#ultrahand-overlays).
+- Delete Files or Directories:
+  - Simplify file and directory deletion on your SD card. By specifying the path of the file or directory you want to delete, Ultrahand promptly removes it, making the deletion process hassle-free.
 
-### For Package Devs
-Packages are INI files that build their own menus. They can use:
-- **Launch integration:** a key combo per package, hide/star state, and boot/exit hooks (`boot_package.ini` / `exit_package.ini`)
-- **Overlay control:** launch overlays, run package sections, go back, exit to the menu
-- **Dynamic UI:** toggles, sliders (with an icon, and a live start value such as the current volume or brightness), dropdowns, tables (written inline or loaded from a text file), notifications (title, duration, alignment, icon), `set-footer`, and `refresh` for the page, theme or wallpaper
-- **Status bar widget:** optional clock, temperature and battery
-- **Translations:** a package's `lang/<language>.json` translates its text in Ultrahand's language. `/switch/.packages/lang/` does the same for the root package and the package names, and `/switch/.overlays/lang/` for the overlay names
-- **Notifications:** `notify` / `notify-now` show a message from a script. A `.notify` JSON file in `/config/ultrahand/notifications/` queues one. A file that waited more than 3 s before an overlay could show it (e.g. while a non-libultrahand overlay was open) is dropped, unless it sets `"live": false`
-- **Placeholders:** values from INI, JSON, hex, list, file and time sources, hardware info (`{ams_version}`, `{hos_version}`, `{title_id}`, `{build_id}`, `{ram_vendor}`, `{local_ip}`, `{airplane_state}`, `{volume}`, `{master_volume}`, `{backlight}`, fuse data and more), plus math and string operations
-- **Conditions:** `try:` blocks, checks such as `path_exists` and `matching_val`, `erista:` / `mariko:` sections, version checks, and conditions for showing an item or a toggle's state
-- **File operations:** copy, move, delete, rename, mkdir, touch, mirror, compare, flag, dot-clean
-- **Download and extraction:** download with retry and unzip. The first download does a one-time NTP sync with `pool.ntp.org`, so SSL handshakes don't fail on a wrong clock
-- **INI editing:** get/set values and keys, add/rename/remove sections and keys, bulk edits by pattern
-- **JSON editing:** get/set values and keys
-- **Hex editing:** by offset, swap, string, decimal, reversed decimal, custom pattern offset, and hex pattern replacement
-- **Mod conversion:** `.pchtxt` to `.ips` or Atmosphere cheat format
-- **System control:** reboot (to a Hekate boot entry, ini, UMS or payload), shutdown, sleep, Airplane Mode, volume, master volume, backlight, region
+- Move Files or Directories:
+  - Seamlessly move files or directories between locations on your SD card. Provide the source path and the destination directory path, and Ultrahand takes care of the moving process, ensuring smooth relocation.
 
-The [Wiki](https://github.com/ppkantorski/Ultrahand-Overlay/wiki) has the full documentation.
+- Download Files:
+  - Download files to your SD card with ease. Efficiently retrieve files from repositories or URLs to your desired location. Whether you need to download/update homebrew or transfer files between locations, this feature simplifies the process, making repository management a breeze.
 
-### For Overlay Devs
-Overlays built on [libultrahand](https://github.com/ppkantorski/libultrahand) get all of `libultra` and work closely with Ultrahand:
+- Unzip Files:
+  - Extract compressed zip files on your SD card by unzipping archived files, preserving their original structure. Whether you have downloaded zip archives or received compressed files, this command simplifies the process of extracting them, making it effortless to access the contents within.
 
-- **Tesla compatibility:** replaces libtesla directly, so existing overlays work as they are
-- **Faster rendering:** quicker drawing than libtesla, with more shape primitives
-- **Bug fixes:** the title ID change foreground bug, the underscan bug and the screenshot transparency bug from stock libtesla are fixed
-- **Touch:** proper scrolling, tap, long-tap and swipe handling (libtesla's touch support is limited)
-- **Launch integration:** key combos, hide/star state, and boot/exit package hooks
-- **Per-overlay themes:** a theme override for your overlay only
-- **Per-overlay wallpapers:** your own wallpaper (still or animated `.uaw`), left out automatically when the heap is too small
-- **Frosted glass:** the same blurred game background as Ultrahand, with the user's glass settings or your own
-- **Status bar widget:** optional clock, temperature and battery
-- **Translations:** text is translated when drawn, based on Ultrahand's language
-- **Notifications:** `tsl::notification->show()` or `tsl::notification->showNow()` from overlay code, with text, font size, priority, duration, alignment and icon. `.notify` files left from while no libultrahand overlay ran are dropped instead of piling up
-- **File and path utilities:** copy, move, delete, mkdir, wildcard matching and directory walking
-- **Download and extraction:** curl downloads and zip extraction, with the same one-time NTP sync with `pool.ntp.org` on the first download
-- **INI, JSON and hex utilities:** read and write INI files, JSON files and binary data
-- **Mod conversion:** `.pchtxt` to `.ips` or Atmosphere cheat format
-- **String utilities:** trim, split, format, version parsing, placeholders
-- **Audio and haptics:** WAV playback with volume control, and rumble
+- Modify INI Files:
+  - Edit INI files on your SD card with ease. Take full control over your configurations by updating existing key-value pairs, adding new entries, or creating new sections within the INI file using Ultrahand.
 
-See [libultrahand](https://github.com/ppkantorski/libultrahand) for the full documentation.
+- Hex Edit Files:
+  - Perform hexadecimal editing of files on your SD card. Edit the binary data directly, allowing for precise control over your data. Ultrahand's Hex Edit Files feature enables you to analyze, modify, and customize files in their raw form.
 
----
+- Convert Mods:
+  - Convert `pchtxt` mods into `ips` or `cheats` format.
 
-## Installation
+- System Commands:
+  - There are a variety of system commands that users can utilize.  These include functions to shutdown, reboot, reboot directly into Hekate entries/modes, manipulate the screen's backlight, and turn off all bluetooth controllers.
 
-### Quick Install (Recommended)
+- Run Commmands On Boot:
+  - Users can also utilize their own `/switch/.packages/boot_package.ini` file (with a command section `boot`) to run a series of commands once upon device boot-up.
 
-Download the latest [`sdout.zip`](https://github.com/ppkantorski/Ultrahand-Overlay/releases/latest/download/sdout.zip) and extract it to the root of your SD card. It has everything: `nx-ovlloader`, `ovlmenu.ovl`, language files, themes, sound packs and the folders they go in. Boot or reboot, then open Ultrahand with the default hotkey (`ZL+ZR+DDOWN`) or any Tesla combo.
+## Getting Started
 
-### Manual Install
+### Usage
 
-1. Download and install the latest [nx-ovlloader](https://github.com/ppkantorski/nx-ovlloader).
-2. Put [`ovlmenu.ovl`](https://github.com/ppkantorski/Ultrahand-Overlay/releases/latest/download/ovlmenu.ovl) at `/switch/.overlays/ovlmenu.ovl`.
-   > **Warning:** This replaces Tesla Menu if you have it installed.
-3. Boot or reboot, then open Ultrahand with the default hotkey (`ZL+ZR+DDOWN`) or any Tesla combo.
-4. On the first launch, Ultrahand creates `/config/ultrahand/` and a starter `package.ini` in `/switch/.packages/`.
+To use Ultrahand, follow these steps:
 
-> If a package doesn't show up in the menu, try *Fix Bit Archive* in Hekate.
+1. Download and install the latest [nxovloader](https://github.com/ppkantorski/nx-ovlloader).
+2. Download the latest Ultrahand [ovlmenu.ovl](https://github.com/ppkantorski/Ultrahand-Overlay/releases/latest/download/ovlmenu.ovl) and place it within `/switch/.overlays/`.
+    - WARNING: This will overwrite `Tesla Menu` if already installed.
+3. After installing Ultrahand Overlay, a new folder named `ultrahand` will be created within the root config folder on your SD card (`/config/ultrahand/`) along with a `config.ini` file containing various Ultrahand settings.
+4. Launch Ultrahand (similarly to `Tesla Menu`) with Tesla's default hotkeys or Ultrahand's (`ZL+ZR+DDOWN`).  A new folder will be made (`/switch/.packages/`) with a preset `package.ini` file for your base menu commands.
 
-For community packages, see [Ultrahand Packages](https://github.com/ppkantorski/Ultrahand-Packages).
+5. Place your custom `package.ini` package file in your Ultrahand package directory (`/switch/.packages/<PACKAGE_NAME>/`). This file will contains the commands for your custom Ultrahand package. If your Ultrahand package does not show up, you may need to run `Fix Bit Archive` in Hekate.
+    - See [Ultrahand Packages](https://github.com/ppkantorski/Ultrahand-Packages) for a comprehensive list of known packages.
 
----
+6. Your commands will now show up on the packages menu within Ultrahand.
 
-## Navigation
+## Additional Features
+- You can click `A` to execute any command as well as click `MINUS` to view/execute the individual command lines written in the ini for execution.
+- You can click `PLUS` on the main menu to enter the settings menu.
+- You can click `X` on top of an overlay/package to star them.
+- You can click `Y` on top of an overlay/package to configure additional settings.
 
-| Input | Action |
-|---|---|
-| `A` | Run the selected command |
-| `MINUS` | Show and run single command lines (Script Overlay); tap to dismiss the front notification |
-| Hold `MINUS` (~4s) | Turn API notifications on/off (when API Toggle Hotkey is on in Notification Settings) |
-| Long-tap (touch) | Open the command line view, or overlay/package settings |
-| `X` | Star an overlay or package |
-| `Y` | Open overlay/package settings |
-| `PLUS` | Open Ultrahand Settings from the main menu |
-| `PLUS` or tap the logo in Settings | Close Ultrahand and go HOME; hold for quick settings (Home Shortcut) |
-| `L` / `R` | Jump to the top / bottom of the list |
-| `ZL` / `ZR` | Page up / down (hold to scroll fast) |
-| `R` during a command | Stop the running command |
-| `B` during a command | Hide the overlay and let the command finish |
-| Swipe in from the edge | Open Ultrahand (instead of the key combo) |
-| Tap a notification (touch) | Dismiss it |
+For additional assistance with custom packages, feel free to checkout the [Ultrahand Overlay Wiki](https://github.com/ppkantorski/Ultrahand-Overlay/wiki).
 
----
+### Nintendo Switch Compatibility
+To run Ultrahand Overlay on the Nintendo Switch, you need to have the necessary [homebrew environment](https://github.com/Atmosphere-NX/Atmosphere) set up on your console running HOS 16.0.0+. Once you have the homebrew environment set up, you can transfer the compiled .ovl to your Switch and launch it using your old `Tesla Menu` hotkeys.
 
-## Settings Overview
+Please note that running homebrew software on your Nintendo Switch may void your warranty and can carry certain risks. Ensure that you understand the implications and follow the appropriate guidelines and precautions when using homebrew software.
 
-Press `PLUS` on the main screen to open Settings.
+### Compilation Prerequisites
 
-- **Key Combo:** the hotkey that opens Ultrahand
-- **Language:** the UI language (from `/config/ultrahand/lang/`)
-- **Notifications:** how notifications behave, and API notification settings
-  - Silence them, set the maximum number shown, turn the startup notification on or off, Switch 2 style
-  - Other sysmodules and apps can send notifications with `.notify` JSON files in `/config/ultrahand/notifications/`, filtered per app, with 50×50 RGBA icons
-  - **API Toggle Hotkey:** hold `MINUS` for about 4s to turn API notifications on or off
-- **System:** device info, and the overlay heap size (4 / 6 / 8 / 10 MB, or more if set elsewhere)
-  - **Tools** (next page): restore defaults, restore the root package, clean system INIs, dot clean the SD card, NTP time sync. Hold `A` to run one
-- **Software Update:** check for and install updates from the overlay
-- **Theme:** pick a theme from `/config/ultrahand/themes/`
-  - **Theme Settings** (next page): uniform logo, dynamic logo, dynamic tables, text border, bottom line, divider lines, edge line, selection background / text / value, Switch 2 style
-  - Version settings (Ultrahand version, overlay and package versions, clean version labels) and label colors
-- **Sounds:** pick a sound pack from `/config/ultrahand/.sounds/`
-- **Wallpaper:** set a background wallpaper (needs a 6 MB+ heap; `.rgba`, `.png` or animated `.uaw`, 448×720 px). Press `Y` to filter by all, videos or images
-  - **Wallpaper Settings** (next page): light and color adjustments and transparency for the current wallpaper. Press `Y` on a slider to reset it
-- **Frosted Glass** (6 MB+ heap): turn it on or off, With AMS Cheats, blur, darkness, and either the theme's background color or your own RGB
-- **Widget:** turn status bar items on or off:
-  - Clock, SOC temperature, PCB temperature, battery
-  - Backdrop, extended backdrop, border
-- **Miscellaneous:**
-  - **Input:** launch combos, swipe to open, Home Shortcut, stick navigation, button and touch haptics, hold duration
-  - **Menu:** user guide, Inline Packages, Root Package First, Page Swap, Single Page, show hidden, show delete, show unsupported overlays, right side mode
-  - **Features:** opaque screenshots, NTP sync for downloads, Master Volume (both, handheld or docked)
+To compile and run the software, you need to have the following C/C++ dependencies installed:
 
-Overlays and packages can each get their own launch combo in their settings menu (`Y`).
+- [libultrahand](https://github.com/ppkantorski/libultrahand)
+- libnx
+- switch-curl
+- switch-zziplib
+- switch-mbedtls
+- switch-jansson
 
----
-
-## Writing Packages
-
-A package is a folder in `/switch/.packages/<YOUR_PACKAGE_NAME>/` with a `package.ini` in it. A minimal example:
-
-```ini
-;title='My Package'
-;version=1.0.0
-;creator=YourName
-
-[Copy Config]
-copy /switch/.packages/package.ini /config/mypackage/
-
-[Reboot to Hekate]
-;hold=true
-reboot hekate
-```
-
-The [Wiki](https://github.com/ppkantorski/Ultrahand-Overlay/wiki) documents the package format, every command, the placeholders and the command modes:
-
-- **[Package Reference](https://github.com/ppkantorski/Ultrahand-Overlay/wiki/Package-Reference):** package layout, headers, pages, boot/exit hooks and options
-- **[Command Reference](https://github.com/ppkantorski/Ultrahand-Overlay/wiki/Command-Reference):** all commands, modes, source functions and placeholders
-
-For real packages to learn from, see the [`examples/`](https://github.com/ppkantorski/Ultrahand-Overlay/tree/main/examples) folder.
-
----
-
-## File Layout
-
-```
-sdmc:/
-├── atmosphere/
-│   ├── contents/
-│   │   ├── 420000000007E51A/           ← nx-ovlloader sysmodule
-│   │   │   ├── exefs.nsp
-│   │   │   ├── toolbox.json
-│   │   │   └── flags/
-│   │   │       └── boot2.flag
-│   │   └── 420000000007E51B/           ← nx-ovlreloader sysmodule (reloads on demand)
-│   │       └── exefs.nsp
-│   └── exefs_patches/
-│       └── audio_mastervolume/         ← audio master volume patches (optional)
-├── switch/
-│   ├── .overlays/
-│   │   ├── ovlmenu.ovl                 ← Ultrahand Overlay
-│   │   └── lang/                       ← optional: <language>.json for the overlay names
-│   ├── .packages/
-│   │   ├── package.ini                 ← starter package (made on the first launch)
-│   │   ├── config.ini                  ← starter package state
-│   │   ├── boot_package.ini            ← optional: [on-boot] runs once per console boot, [boot] when Ultrahand opens
-│   │   ├── exit_package.ini            ← optional: runs when the overlay closes
-│   │   ├── lang/                       ← optional: <language>.json for the root package and package names
-│   │   └── <YOUR_PACKAGE>/             ← installed packages (one folder each)
-│   │       ├── package.ini
-│   │       ├── boot_package.ini        ← optional
-│   │       └── exit_package.ini        ← optional
-│   ├── Ultrahand-Reload/
-│   │   └── Ultrahand-Reload.nro        ← restarts nx-ovlloader from the hbmenu
-│   └── appstore/
-│       └── .get/packages/
-│           └── UltrahandOverlay/
-│               └── info.json           ← HB App Store info (if installed from the store)
-└── config/
-    ├── nx-ovlloader/
-    │   ├── heap_size.bin               ← overlay heap size (4 / 6 / 8 / 10 MB)
-    │   └── exit_flag.bin               ← exit request (deleted after use)
-    ├── tesla/
-    │   └── config.ini                  ← key combo copy for Tesla
-    └── ultrahand/
-        ├── config.ini                  ← settings (key combo, language, widget, etc.)
-        ├── overlays.ini                ← overlay list (managed for you: combos, hide state, priority)
-        ├── packages.ini                ← package list (managed for you: combos, hide state)
-        ├── theme.ini                   ← current theme (copied from themes/ when picked)
-        ├── wallpaper.rgba              ← current still wallpaper (copied from wallpapers/ when picked; 448×720 px)
-        ├── wallpaper.ini               ← animated wallpaper in use, and the adjustments of each wallpaper
-        ├── fuse.ini                    ← saved fuse data (deleted on reload)
-        ├── RELEASE.ini                 ← latest release info (fetched when checking for updates)
-        ├── cache/
-        │   ├── animated.cache          ← where an animated wallpaper left off (picks up from there next time)
-        │   └── overlays.cache          ← overlay names and versions, so the list opens quickly
-        ├── assets/
-        │   ├── ppkantorski-1.rgba      ← UI artwork
-        │   ├── ppkantorski-2.rgba
-        │   └── notifications/          ← notification icons
-        ├── downloads/                  ← downloads in progress
-        ├── flags/
-        │   ├── NOTIFICATIONS.flag      ← notifications on
-        │   ├── RELOADING.flag          ← set while the overlay reloads on purpose
-        │   ├── NTP_SYNC_PENDING.flag   ← NTP sync on the next download that needs it
-        │   └── notifications/          ← which notifications were dismissed
-        ├── lang/
-        │   ├── en.json                 ← English (and the other included languages)
-        │   └── *.json                  ← your own language files
-        ├── notifications/
-        │   └── *.notify                ← notifications waiting to be shown
-        ├── payloads/
-        │   └── ultrahand_updater.bin   ← payload used for AMS updates
-        ├── sounds/                     ← current sound pack (WAV files used at runtime)
-        │   └── *.wav
-        ├── .sounds/                    ← sound packs to pick from
-        │   ├── default.zip             ← default sound pack
-        │   └── *.zip                   ← your own sound packs
-        ├── themes/
-        │   ├── ultra.ini               ← Ultra theme
-        │   ├── classic.ini             ← Classic theme
-        │   └── *.ini                   ← your own themes
-        └── wallpapers/
-            ├── *.rgba / *.png          ← your own still wallpapers (448×720 px)
-            └── *.uaw                   ← your own animated wallpapers
-```
-
----
-
-## Building from Source
-
-### Prerequisites
-
-- [devkitPro](https://devkitpro.org) with `devkitA64` and `libnx`
-- `switch-curl`, `switch-zlib`, `switch-minizip`, `switch-mbedtls`
-- Python 3.6+ with `requests` (`pip install requests`), to build `sdout.zip`
-
-### 1. Clone
-
-`libultrahand` is a submodule, so clone with `--recurse-submodules`:
-
-```sh
-git clone --recurse-submodules https://github.com/ppkantorski/Ultrahand-Overlay
-cd Ultrahand-Overlay
-```
-
-### 2. Build
-
-```sh
-export DEVKITPRO=/opt/devkitpro
-make
-```
-
-The Makefile uses all available CPU cores on its own, so there's no need to pass `-j`. It targets C++23 and ARMv8-A, and the output is `ovlmenu.ovl`.
-
-### 3. Package (optional)
-
-To build an `sdout.zip` ready for the SD card (`ovlmenu.ovl`, nx-ovlloader, themes, sounds, lang files and all the folders):
-
-```sh
-python3 sdout.py
-```
-
-Run `make` first, since this needs `ovlmenu.ovl` in the repo root. The `sdout.zip` it makes can be extracted straight to the root of your SD card.
-
----
 
 ## Contributing
 
-Contributions are welcome. Open an [issue](https://github.com/ppkantorski/Ultrahand-Overlay/issues/new/choose) or send a [pull request](https://github.com/ppkantorski/Ultrahand-Overlay/compare). You can also reach me on [GBATemp](https://gbatemp.net/threads/ultrahand-overlay-the-fully-craft-able-overlay-executor.633560/).
+Contributions are welcome! If you have any ideas, suggestions, or bug reports, please raise an [issue](https://github.com/ppkantorski/Ultrahand-Overlay/issues/new/choose), submit a [pull request](https://github.com/ppkantorski/Ultrahand-Overlay/compare) or reach out to me directly on [GBATemp](https://gbatemp.net/threads/ultrahand-overlay-the-fully-craft-able-overlay-executor.633560/).
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X8X3VR194) [![sponsor](https://github.com/ppkantorski/ppkantorski/raw/refs/heads/main/.pics/sponsor-icon.png)](https://github.com/sponsors/ppkantorski)
-
----
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X8X3VR194)
 
 ## License
 
-Licensed under [GPLv2](LICENSE), with a [custom library](https://github.com/ppkantorski/libultrahand/tree/main/libultra) under [CC-BY-4.0](SUB_LICENSE).
+This project is licensed and distributed under [GPLv2](LICENSE) with a [custom library](https://github.com/ppkantorski/libultrahand/tree/main/libultra) utilizing [CC-BY-4.0](SUB_LICENSE).
 
-Copyright © 2023-2026 ppkantorski
+Copyright (c) 2024 ppkantorski
