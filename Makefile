@@ -160,9 +160,8 @@ ifeq ($(SWITCH2),1)
 ifeq ($(NO_DOWNLOADS),1)
 LIBS := $(filter-out -lcurl -lmbedtls -lmbedx509 -lmbedcrypto,$(LIBS))
 endif
-# Switch 1's reboot-to-payload code is left out (common/switch2_payload_stubs.cpp stands
-# in). The Switch 2 sources (libtesla's vi2_*.cpp, the stubs) are empty without SWITCH2.
-EXCLUDE_SOURCES := ams_bpc.c payload.cpp reboot_to_payload.c rtc_r2p.cpp
+# Switch 1's hekate / reboot-to-payload code is left out (its callers are Switch 1 only).
+EXCLUDE_SOURCES := ams_bpc.c payload.cpp reboot_to_payload.c rtc_r2p.cpp util.cpp
 endif
 
 #---------------------------------------------------------------------------------

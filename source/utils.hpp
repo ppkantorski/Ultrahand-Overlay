@@ -20,8 +20,10 @@
 #include <ultra.hpp>
 #include <tesla.hpp>
 #include <switch.h>
+#if !defined(__SWITCH2__)   // (Switch 1's hekate / payload reboots: none on Switch 2)
 #include <payload.hpp> // Studious Pancake
 #include <util.hpp> // Studious Pancake
+#endif
 
 #include <stdio.h>
 #include <zlib.h>   // crc32 (crc32File)
@@ -619,19 +621,9 @@ std::string getLocalIpAddress(std::string* airplaneState = nullptr, bool wantIp 
         return UNAVAILABLE_SELECTION;
     
     if (airplaneState) {
-        // On when Wi-Fi, Bluetooth and NFC are all off, as System Settings' airplane mode
-        // (and the quick menu's) sets them; Wi-Fi alone left the two out of step.
         bool wireless = true;
-        if (R_SUCCEEDED(nifmIsWirelessCommunicationEnabled(&wireless))) {
-            bool bt = false, nfc = false;
-            const bool setsysUp = serviceIsActive(setsysGetServiceSession());
-            if (setsysUp || R_SUCCEEDED(setsysInitialize())) {
-                (void)setsysGetBluetoothEnableFlag(&bt);
-                (void)setsysGetNfcEnableFlag(&nfc);
-                if (!setsysUp) setsysExit();
-            }
-            *airplaneState = (!wireless && !bt && !nfc) ? ON_STR : OFF_STR;
-        }
+        if (R_SUCCEEDED(nifmIsWirelessCommunicationEnabled(&wireless)))
+            *airplaneState = wireless ? OFF_STR : ON_STR;
     }
     if (!wantIp) {
         nifmExit();
@@ -5110,6 +5102,7 @@ static void quietForPowerOff() {
     std::lock_guard<std::mutex> lock(tsl::notificationJsonMutex);
 }
 
+#if !defined(__SWITCH2__)
 // The hekate boot entry an option names (its position in the list, or its name), or nullptr
 const Payload::HekateConfig* findHekateConfig(const Payload::HekateConfigList& configList, const std::string& option) {
     if (std::all_of(option.begin(), option.end(), ::isdigit)) {
@@ -5129,6 +5122,7 @@ bool rebootToHekateConfig(Payload::HekateConfigList& configList, const std::stri
     const Payload::HekateConfig* config = findHekateConfig(configList, option);
     return config && Payload::RebootToHekateConfig(*config, isIni);
 }
+#endif
 
 
 inline void setCommandFailed() {
@@ -5378,6 +5372,7 @@ static bool runCheckCommand(std::string_view name, const std::vector<std::string
     return true;
 }
 
+#if !defined(__SWITCH2__)
 // Reboots into a payload file: directly on Erista, else through a hekate ini entry made for it
 // (/bootloader/ini/<file>.ini, written afresh when freshIni). False if it couldn't be set up.
 static bool rebootToPayloadFile(const std::string& payloadPath, bool freshIni) {
@@ -5396,6 +5391,7 @@ static bool rebootToPayloadFile(const std::string& payloadPath, bool freshIni) {
     Payload::HekateConfigList iniConfigList = Payload::LoadIniConfigList();
     return rebootToHekateConfig(iniConfigList, fileName, true);
 }
+#endif
 
 void processCommand(const std::vector<std::string>& cmd, const std::string& packagePath = {}, const std::string& selectedCommand = {}) {
     noteOverlayFolderCommand(cmd);
@@ -5416,30 +5412,11 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                     setCommandFailed();
                     return;
                 }
-                // As System Settings' airplane mode: Wi-Fi, Bluetooth and NFC together (Wi-Fi alone
-                // left the quick menu showing airplane mode with Bluetooth and NFC still off)
-                const bool radiosOn = (state == OFF_STR);
                 Result rc = nifmInitialize(NifmServiceType_System);
                 if (R_SUCCEEDED(rc)) {
-                    rc = nifmSetWirelessCommunicationEnabled(radiosOn);
+                    rc = nifmSetWirelessCommunicationEnabled(state == OFF_STR);
                     nifmExit();
                 }
-                {
-                    const bool setsysUp = serviceIsActive(setsysGetServiceSession());
-                    if (setsysUp || R_SUCCEEDED(setsysInitialize())) {
-                        const Result brc = setsysSetBluetoothEnableFlag(radiosOn);
-                        const Result nrc = setsysSetNfcEnableFlag(radiosOn);
-                        if (R_SUCCEEDED(rc)) rc = R_FAILED(brc) ? brc : nrc;
-                        if (!setsysUp) setsysExit();
-                    }
-                }
-            #ifndef __SWITCH2__
-                // The Bluetooth radio itself (Switch 1's btm; Switch 2's btm is not used here)
-                if (R_SUCCEEDED(btmInitialize())) {
-                    (void)(radiosOn ? btmEnableRadio() : btmDisableRadio());
-                    btmExit();
-                }
-            #endif
                 if (R_FAILED(rc)) setCommandFailed();
                 return;
             }
@@ -6089,6 +6066,9 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
 
                 quietForPowerOff();
 
+            #if !defined(__SWITCH2__)
+                // Switch 1: the updater payload, or a hekate destination (entry, UMS, menu, payload
+                // file). Switch 2 has none of these: there, reboot is a plain reboot.
                 bool launchUpdaterPayload = false;
                 for (const std::string& file : PROTECTED_FILES) {
                     if (isFile(file + ".ultra")) {
@@ -6148,13 +6128,16 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                         return;
                     }
                 }
-                
+            #endif
+
                 // The one reboot request, with our SD card already unmounted (the Payload calls
                 // above only set the destination)
                 i2cExit();
                 splExit();
                 fsdevUnmountAll();
+            #if !defined(__SWITCH2__)
                 Payload::StageUsbPdTeardown();
+            #endif
                 spsmShutdown(SpsmShutdownMode_Reboot);
                 spsmExit();
                 return;
@@ -6220,7 +6203,9 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                 } else {
                     quietForPowerOff();
                     fsdevUnmountAll();
+                #if !defined(__SWITCH2__)
                     Payload::StageUsbPdTeardown();
+                #endif
                     (void)spsmShutdown(SpsmShutdownMode_Normal);
                 }
                 return;

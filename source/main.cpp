@@ -4215,6 +4215,7 @@ private:
         list->addItem(listItem);
     }
 
+#if !defined(__SWITCH2__)   // (no hekate on Switch 2)
     // Under a "reboot boot / ini <entry>" script: that hekate entry as it is in its ini, with the
     // file's name as the header. The entry is found the way the reboot command finds it; nothing
     // is added if it isn't there.
@@ -4242,6 +4243,7 @@ private:
         if (!sectionLines.empty())
             addLinesTable(list, getNameFromPath(path), sectionLines);
     }
+#endif
 
     // A header and its lines as a table (wrapped by character, indented), as table mode shows a
     // script. gapFirst: a gap row between the header and the table.
@@ -4278,6 +4280,7 @@ public:
         
         bool noClickableItems = false;
 
+    #if !defined(__SWITCH2__)
         // The first "reboot boot / ini <entry>": its entry is shown below the commands
         int rebootKind = 0;   // 1: boot, 2: ini
         std::string rebootEntry;
@@ -4288,6 +4291,7 @@ public:
                 break;
             }
         }
+    #endif
 
         if (!tableMode) {
             size_t index = 0, tryCount = 0;
@@ -4344,8 +4348,10 @@ public:
             }
         }
 
+    #if !defined(__SWITCH2__)
         if (rebootKind)
             addRebootEntry(list, rebootKind == 2, std::move(rebootEntry));
+    #endif
 
         const std::string packageVersion = isFromMainMenu ? "" : packageRootLayerVersion;
 
