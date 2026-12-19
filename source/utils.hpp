@@ -5102,6 +5102,32 @@ static void quietForPowerOff() {
     std::lock_guard<std::mutex> lock(tsl::notificationJsonMutex);
 }
 
+// The one power-off or reboot request. spsm is HOS's power-state manager (in omm), the same
+// service the power menu's sequence ends in: it takes every system module through the PSC
+// shutdown transition (fs flushes, usb and the rest stop) before the PMIC is told. Our SD card
+// is unmounted first. If spsm refuses, the SD card, the dock's power policy and the flag are put
+// back and the command fails, so the overlay isn't left running without its SD card.
+// Returns false on that failure.
+static bool requestSystemPowerOff(const bool reboot) {
+    if (!serviceIsActive(spsmGetServiceSession()))
+        (void)spsmInitialize();   // the session opened at start failed: one more try (spsmExit at exit balances it)
+
+    fsdevUnmountAll();
+#if !defined(__SWITCH2__)
+    Payload::StageUsbPdTeardown();
+#endif
+    if (R_SUCCEEDED(spsmShutdown(reboot ? SpsmShutdownMode_Reboot : SpsmShutdownMode_Normal)))
+        return true;
+
+#if !defined(__SWITCH2__)
+    Payload::RestoreOperationModePolicy();
+#endif
+    fsdevMountSdmc();
+    tsl::powerOffPending.store(false, std::memory_order_release);
+    setCommandFailed();
+    return false;
+}
+
 #if !defined(__SWITCH2__)
 // The hekate boot entry an option names (its position in the list, or its name), or nullptr
 const Payload::HekateConfig* findHekateConfig(const Payload::HekateConfigList& configList, const std::string& option) {
@@ -6134,12 +6160,14 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                 // above only set the destination)
                 i2cExit();
                 splExit();
-                fsdevUnmountAll();
-            #if !defined(__SWITCH2__)
-                Payload::StageUsbPdTeardown();
-            #endif
-                spsmShutdown(SpsmShutdownMode_Reboot);
-                spsmExit();
+                if (!requestSystemPowerOff(true)) {
+                #if !defined(__SWITCH2__)   // the sessions __appInit opened
+                    splInitialize();
+                #if USING_WIDGET_DIRECTIVE
+                    i2cInitialize();
+                #endif
+                #endif
+                }
                 return;
             }
 
@@ -6202,11 +6230,7 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                     }
                 } else {
                     quietForPowerOff();
-                    fsdevUnmountAll();
-                #if !defined(__SWITCH2__)
-                    Payload::StageUsbPdTeardown();
-                #endif
-                    (void)spsmShutdown(SpsmShutdownMode_Normal);
+                    (void)requestSystemPowerOff(false);
                 }
                 return;
             }

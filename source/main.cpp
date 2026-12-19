@@ -1448,9 +1448,8 @@ private:
         if (isVersionGreaterOrEqual(versionLabel.c_str(), APP_VERSION) && versionLabel != APP_VERSION)
             listItem->setValueColor(tsl::onTextColor);
     
-    #if defined(__SWITCH2__) || defined(ULTRAHAND_NO_CURL)
-        // Switch 2 (or no downloads): the button does nothing. The update is Switch 1's
-        // release, and its commands move the sounds and Atmosphere's loader folders.
+    #if defined(ULTRAHAND_NO_CURL)
+        // No downloads: the button does nothing.
         listItem->disableClickAnimation();
         list->addItem(listItem);
     #else
@@ -1464,8 +1463,18 @@ private:
                     triggerMenuReload = true;
 
                     // Handle nx-ovlloader reloading if necessary
+                #if defined(__SWITCH2__)
+                    // (kaiHEN's plugin: loaderVersion() is the running one, read once; the
+                    // header of /kaihen/plugins/nx-ovlloader/nx-ovlloader.nso, read again, the one now on
+                    // the SD card; up to 2.0.4 the plugin was "ovll")
+                    const std::string versionBefore = loaderVersion();
+                    std::string versionAfter = cleanVersionLabel(ult::module::version("nx-ovlloader", "nx-ovlloader"));
+                    if (versionAfter.empty())
+                        versionAfter = cleanVersionLabel(ult::module::version("ovll", "nx-ovlloader"));
+                #else
                     const std::string versionBefore = cleanVersionLabel(loaderInfo);
                     const std::string versionAfter  = cleanVersionLabel(extractVersionFromBinary("/atmosphere/contents/420000000007E51A/exefs.nsp"));
+                #endif
                     if (!versionAfter.empty() && versionAfter != versionBefore) {
                         if (requestOverlayReload()) {
                             relaunchUltrahand();
@@ -1487,8 +1496,17 @@ private:
             //const bool masterVolumePatchAlreadyExists = isDirectory("/atmosphere/exefs_patches/audio_mastervolume/");
             const std::string latestVersion = cleanVersionLabel(parseValueFromIniSection(SETTINGS_PATH + "RELEASE.ini", "Release Info", "latest_version"));
             const std::string dlSounds = DOWNLOADS_PATH + "sounds/";
+        #if defined(__SWITCH2__)
+            // nx-ovlloader is kaiHEN's nx-ovlloader plugin (its folder holds the .nso and its flags).
+            // Up to 2.0.4 it was "ovll": with only that one installed, NO_LOADER_UPDATES keeps it,
+            // and the new one the update brings is taken out again (addRestore).
+            const std::string dlLoader = DOWNLOADS_PATH + "nx-ovlloader/";
+            const bool oldLoaderOnly = !isDirectory("/kaihen/plugins/nx-ovlloader/") && isDirectory("/kaihen/plugins/ovll/");
+            const char* const atmLoader = oldLoaderOnly ? "/kaihen/plugins/ovll/" : "/kaihen/plugins/nx-ovlloader/";
+        #else
             const std::string dlLoader = DOWNLOADS_PATH + "420000000007E51A/";
             constexpr const char* atmLoader = "/atmosphere/contents/420000000007E51A/";
+        #endif
             //const std::string dlMasterVol = DOWNLOADS_PATH + "audio_mastervolume/";
             //constexpr const char* atmMasterVol = "/atmosphere/exefs_patches/audio_mastervolume/";
         
@@ -1511,6 +1529,10 @@ private:
                 cmds.push_back({"mv", dlSounds, LOADED_SOUNDS_PATH});
                 if (disableLoaderUpdate)
                     cmds.push_back({"mv", dlLoader, atmLoader});
+            #if defined(__SWITCH2__)
+                if (disableLoaderUpdate && oldLoaderOnly)
+                    cmds.push_back({"delete", "/kaihen/plugins/nx-ovlloader/"});
+            #endif
                 if (!latestVersion.empty())
                     cmds.push_back({"set-json-val", HB_APPSTORE_JSON, "version", latestVersion});
 
@@ -1526,8 +1548,8 @@ private:
                 //}
             };
         
-            // Try #1: update.ini
-            const std::string updateIni = DOWNLOADS_PATH + "update.ini";
+            // Try #1: update.ini (Switch 2: update-ounce.ini)
+            const std::string updateIni = DOWNLOADS_PATH + UPDATER_INI_NAME;
             cmds.push_back({"delete", updateIni});
             cmds.push_back({"download-no-retry", LATEST_UPDATER_INI_URL, DOWNLOADS_PATH});
             addBackup();
@@ -1535,11 +1557,11 @@ private:
             cmds.push_back({"delete", updateIni});
             addRestore();
         
-            // Try #2: sdout.zip
-            const std::string sdoutZip = DOWNLOADS_PATH + "sdout.zip";
+            // Try #2: sdout.zip (Switch 2: sdout-ounce.zip)
+            const std::string sdoutZip = DOWNLOADS_PATH + UPDATER_SDOUT_NAME;
             cmds.push_back({"try:"});
             cmds.push_back({"delete", sdoutZip});
-            cmds.push_back({"download", ULTRAHAND_REPO_URL + "releases/latest/download/sdout.zip", DOWNLOADS_PATH});
+            cmds.push_back({"download", LATEST_SDOUT_ZIP_URL, DOWNLOADS_PATH});
             addBackup();
             cmds.push_back({"unzip", sdoutZip, ROOT_PATH});
             cmds.push_back({"delete", sdoutZip});
@@ -1567,17 +1589,6 @@ private:
     static inline tsl::elm::ToggleListItem* s_dynamicLogoItem = nullptr;
     // Menu settings: Root Package First's toggle while that page is up (shown locked under Inline Packages)
     static inline tsl::elm::ToggleListItem* s_rootPackageFirstItem = nullptr;
-#ifdef __SWITCH2__
-    // Feature Settings' HiDPI Mode toggle ([ultrahand] hidpi in config.ini, on by default). The
-    // renderer reads the key when the overlay starts (tesla.hpp, Renderer::init), so it applies
-    // from the next time Ultrahand (or any overlay) opens.
-    static inline bool s_useHidpi = false;
-    // Feature Settings' On Lock Screen toggle ([ultrahand] on_lock_screen, off by default). Off:
-    // on the lock screen nothing is drawn, overlays take no input (the open combo, C hold and
-    // swipe included) and notifications wait until it is passed (vi2_backend.cpp, lockScreenUp).
-    // Read when an overlay starts.
-    static inline bool s_onLockScreen = false;
-#endif
 
     void createToggleListItem(tsl::elm::List* list, const std::string& title, bool& state, const char* iniKeyStr,
                               const bool invertLogic = false, const bool useReloadMenu = false, const bool useReloadMenu2 = false, const bool isMini = true) {
@@ -2114,7 +2125,7 @@ public:
         } else if (dropdownSelection == "softwareUpdateMenu") {
             const std::string fullVersionLabel = cleanVersionLabel(parseValueFromIniSection((SETTINGS_PATH+"RELEASE.ini"), "Release Info", "latest_version"));
 
-        #if !defined(__SWITCH2__) && !defined(ULTRAHAND_NO_CURL)   // (none where it can't be installed)
+        #if !defined(ULTRAHAND_NO_CURL)   // (none where it can't be installed; both consoles share RELEASE.ini's version)
             if (isVersionGreaterOrEqual(fullVersionLabel.c_str(), APP_VERSION) && fullVersionLabel != APP_VERSION && tsl::notification) {
                 tsl::notification->showNow(NOTIFY_HEADER + NEW_UPDATE_IS_AVAILABLE, 23);
             
@@ -3112,10 +3123,8 @@ public:
                 { &OPAQUE_SCREENSHOTS, &useOpaqueScreenshots, "opaque_screenshots", true, 0 },
             #endif
                 { &NTP_SYNC_DOWNLOADS, &useAutoNTPSync,       "auto_ntp_sync",      true, 0 },
-            #ifdef __SWITCH2__   // drawn at 672x1080 (1.5x); applies from the next time Ultrahand opens
-                { &HIDPI,              &s_useHidpi,           "hidpi",              true,  0 },
-                { &ON_LOCK_SCREEN,     &s_onLockScreen,       "on_lock_screen",     false, 0 },
-            #endif
+            // (Switch 2: HiDPI Mode (hidpi, on) and On Lock Screen (on_lock_screen, off) have no toggle
+            //  here, so they stay at their defaults; config.ini can still set them)
             };
             addHeader(list, MENU_SETTINGS);
             addToggleRows(list, &ultrahandSection, kUserGuide);
