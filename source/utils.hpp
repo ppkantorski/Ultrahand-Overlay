@@ -915,14 +915,14 @@ const char* getStorageInfo(const std::string& storageType) {
 
 #ifdef __SWITCH2__
 // Switch 2 memory (every console: 12 GB LPDDR5X, 2 x 6 GB of SK hynix, Samsung or Micron). spl's
-// DRAM ID is 0 there, so the vendor is inferred from the top memory (EMC) clock the system offers,
+// DRAM ID is 0 there, so the vendor (and with it the model) is inferred from the top memory (EMC) clock the system offers,
 // which follows the chips' rating: 3200 MHz Samsung, 3750 MHz Micron (LPDDR5X-7500), 4200 MHz
 // SK hynix. The data rate is twice that clock (two transfers per cycle).
 //
 // Read once per launch, when the device info page or a {memory_vendor} placeholder first needs it:
 // clkrst is opened, asked, and closed at once (nothing held; on Switch 2 every lookup goes through
 // HEN's one SM session, so no session is kept from the system's other users). If clkrst is refused
-// or offers no rates, the size stays without a rate and the vendor unavailable.
+// or offers no rates, the size stays without a rate and the vendor and model unavailable.
 static void readSwitch2MemoryInfo() {
     static std::atomic<bool> s_done{false};
     static std::mutex s_lock;
@@ -949,12 +949,20 @@ static void readSwitch2MemoryInfo() {
     if (topHz) {
         const u32 mhz = (topHz + 500000u) / 1000000u;
         memorySize = "12 GB LPDDR5X " + ult::to_string(2u * mhz) + " Mbps";
-        // Within 25 MHz of a known top clock (the vendor names as Switch 1's list spells them)
-        static constexpr struct { u32 mhz; const char* vendor; } kTops[] = {
-            { 3200, "Samsung" }, { 3750, "Micron" }, { 4200, "Hynix" },
+        // Within 25 MHz of a known top clock (the vendor names as Switch 1's list spells them).
+        // Each vendor has one 6 GB LPDDR5X part on Switch 2 (switchbrew's Switch 2 hardware page;
+        // Micron's WT:B revision as iFixit's chip ID shows it), so the model follows the vendor.
+        static constexpr struct { u32 mhz; const char* vendor; const char* model; } kTops[] = {
+            { 3200, "Samsung", "K3KL2L20DM-JGCT"          },
+            { 3750, "Micron",  "MT62F768M64D4EK-026 WT:B" },
+            { 4200, "Hynix",   "H58GE6AK8BX107"           },
         };
         for (const auto& t : kTops)
-            if (mhz + 25u >= t.mhz && mhz <= t.mhz + 25u) { memoryVendor = t.vendor; break; }
+            if (mhz + 25u >= t.mhz && mhz <= t.mhz + 25u) {
+                memoryVendor = t.vendor;
+                memoryModel  = t.model;
+                break;
+            }
     }
     s_done.store(true, std::memory_order_release);
 }
@@ -3506,10 +3514,11 @@ namespace {
                 break;
         #ifdef __SWITCH2__
             case 1:  readSwitch2MemoryInfo(); value = memoryVendor; break;
+            case 2:  readSwitch2MemoryInfo(); value = memoryModel; break;
         #else
             case 1:  value = memoryVendor; break;
-        #endif
             case 2:  value = memoryModel; break;
+        #endif
             case 3:  value = is8GBEnabled ? "8" : "4"; break;
             case 4:  value = amsVersion; break;
             case 5:  value = hosVersion; break;

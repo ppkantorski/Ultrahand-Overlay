@@ -2245,15 +2245,15 @@ public:
         #ifdef __SWITCH2__
             // Switch 2: its development codename (as on Switch 1: Icosa, Iowa, Hoag, Aula) and
             // NVIDIA's custom T239 ("Drake"); the product model above is Switch 1's list.
-            // The memory's rate and vendor come from its top clock (readSwitch2MemoryInfo); its
-            // model can't be read (spl:mig's DRAM ID is 0): shown as unavailable.
+            // The memory's rate, vendor and model come from its top clock (readSwitch2MemoryInfo):
+            // spl:mig's DRAM ID is 0, but each vendor has a single Switch 2 part.
             (void)modelRev;
             readSwitch2MemoryInfo();
             tableData = {
                 {HARDWARE, "OunceTegra T239 (Drake)"},
                 {MEMORY, memorySize},
                 {"└ " + VENDOR, memoryVendor},
-                {"└ " + MODEL, UNAVAILABLE_SELECTION},
+                {"└ " + MODEL, memoryModel},
                 {STORAGE, usingEmunand ? "emuMMC" : "sysMMC"}
             };
             {   // internal storage: UFS on Switch 2 (eMMC on Switch 1); left out if it can't be read
