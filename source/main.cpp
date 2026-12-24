@@ -1614,6 +1614,11 @@ private:
             // Calculate the actual logical state first
             const bool actualState = invertLogic ? !newState : newState;
             
+        #ifdef ULTRAHAND_OUNCE_BACKEND
+            if (iniKey == "ounce_chat_hold_ms")   // Hold C to Open: saved as its time
+                setUltrahandConfig(iniKey, std::to_string(uhBackendSetChatHold(actualState)));
+            else
+        #endif
             setUltrahandConfig(iniKey, actualState ? TRUE_STR : FALSE_STR);
 
             // Store actualState on first click
@@ -1681,6 +1686,10 @@ private:
         });
         list->addItem(toggleListItem);
     }
+
+#ifdef ULTRAHAND_OUNCE_BACKEND
+    static inline bool useHoldCToOpen = true;   // Hold C to Open (config.ini ounce_chat_hold_ms)
+#endif
 
     // Settings toggles as a table: addToggleRows walks the rows in order and calls
     // createToggleListItem for each, so the call is compiled once instead of per toggle.
@@ -2343,8 +2352,9 @@ public:
             // loader (2 MB), this overlay's file (~2 MB) and the 1080p display buffers
             // (~16.6 MB) share; Ultrahand gets the rest. The bottom is 32 MB: below it
             // Ultrahand has 8 MB or less, no full colour and too little for 1080p wallpapers
-            // (nx-ovlloader ignores a smaller heap_size.bin and stays at its 32 MB). The top is
-            // kept to 44 MB, as the heap comes out of the system pool. On exit the
+            // (nx-ovlloader ignores a smaller heap_size.bin and stays at its 48 MB). The top is
+            // 64 MB (the default is 48), for overlays that need it: the heap comes out of the system pool, and
+            // only sizes that leave it 16 MB free are listed. On exit the
             // loader resizes its heap (no restart) and reopens the menu.
             {
                 // The loader's heap starts at the heap region and ends with the overlay's own heap.
@@ -2362,7 +2372,14 @@ public:
                     loaderItem->setValue(UNAVAILABLE_SELECTION);
                     list->addItem(loaderItem);
                 } else {
-                    std::vector<u32> sizesMB = {32, 36, 40, 44};
+                    std::vector<u32> sizesMB = {32, 40, 48, 56, 64};
+                    // Only sizes that leave the system 16 MB (nx-ovlloader keeps as much free).
+                    constexpr float SAFETY_MARGIN_MB = 16.0f;
+                    if (RAM_Total_system_u != 0)
+                        sizesMB.erase(std::remove_if(sizesMB.begin(), sizesMB.end(), [&](u32 mb) {
+                            return mb > currentMB &&
+                                   static_cast<float>(mb - currentMB) > freeRamMB - SAFETY_MARGIN_MB;
+                        }), sizesMB.end());
                     // The size in use is always listed (the loader steps down if the system refused one).
                     if (std::find(sizesMB.begin(), sizesMB.end(), currentMB) == sizesMB.end())
                         sizesMB.insert(std::upper_bound(sizesMB.begin(), sizesMB.end(), currentMB), currentMB);
@@ -2401,8 +2418,7 @@ public:
                             systemMemoryHeader->setValue(buf, getRawColor(color, tsl::infoTextColor));
                         };
 
-                        // Refuse growing into the last 5 MB the system has free, as on Switch 1.
-                        constexpr float SAFETY_MARGIN_MB = 5.0f;
+                        // Refuse growing into the last 16 MB the system has free.
                         if (haveFreeRam && newMB > currentMB &&
                             static_cast<float>(newMB - currentMB) > freeRamMB - SAFETY_MARGIN_MB) {
                             updateRamDisplay();
@@ -3061,9 +3077,18 @@ public:
             static const ToggleRow kInput[] = {
                 { &LAUNCH_COMBOS,    &useLaunchCombos,    "launch_combos",    true, 0 },
                 { &SWIPE_TO_OPEN,    &useSwipeToOpen,     "swipe_to_open",    true, 0 },
+            #ifdef ULTRAHAND_OUNCE_BACKEND
+                { &HOLD_C_TO_OPEN,   &useHoldCToOpen,     "ounce_chat_hold_ms", true, kNoIniRead },   // (a time, 0 = off)
+            #endif
                 { &HOME_SHORTCUT,    &useHomeShortcut,    "home_shortcut",    true, 0 },
                 { &STICK_NAVIGATION, &useStickNavigation, "stick_navigation", true, 0 },
             };
+        #ifdef ULTRAHAND_OUNCE_BACKEND
+            {
+                const auto it = ultrahandSection.find("ounce_chat_hold_ms");
+                useHoldCToOpen = it == ultrahandSection.end() || ult::stoi(it->second) > 0;
+            }
+        #endif
             addHeader(list, INPUT_SETTINGS);
             addToggleRows(list, &ultrahandSection, kInput);
             {   // Defaults come from the pre-2.6.0 "haptic_feedback" key if it exists
@@ -9008,7 +9033,7 @@ public:
                     "[*  Reboot To]\n[*Boot Entry]\nini_file_source /bootloader/hekate_ipl.ini\nfilter config\nreboot boot '{ini_file_source(*)}'\n"
                     "[*INI Entry]\nini_file_source /bootloader/ini/*.ini\nfilter config\nreboot ini '{ini_file_source(*)}'\n"
                     "[gap]\n;mode=table\n;background=false\n;gap=20\n"
-                    "[  hekate]\nreboot HEKATE\n[  hekate UMS]\nreboot UMS\n[  Reboot]\nreboot\n\n"
+                    "[∵  hekate]\nreboot HEKATE\n[  hekate UMS]\nreboot UMS\n[  Reboot]\nreboot\n\n"
 #endif
                     "[Controls]\n[Brightness]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={BRIGHTNESS}\n;show_label=false\n;on_every_tick=true\n;value={backlight}\nbacklight {value}\n\n"
                     "[Volume]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={VOLUME}\n;show_label=false\n;on_every_tick=true\n;value={volume}\nvolume {value}\n\n"

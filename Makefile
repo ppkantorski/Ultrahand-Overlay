@@ -171,6 +171,24 @@ endif
 LIBDIRS := $(PORTLIBS) $(LIBNX)
 
 
+# Copied into out/ next to the overlay (files:folder on the SD card, as sdout.py lays them out)
+OUT_FILES := lang/*.json:config/ultrahand/lang \
+             themes/*.ini:config/ultrahand/themes \
+             sounds/*.wav:config/ultrahand/sounds \
+             .sounds/*.zip:config/ultrahand/.sounds \
+             wallpapers/*.rgba:config/ultrahand/wallpapers
+# Switch 1 only: the updater payload and the master volume patches
+ifneq ($(SWITCH2),1)
+OUT_FILES += payloads/*.bin:config/ultrahand/payloads \
+             common/audio_mastervolume/*.ips:atmosphere/exefs_patches/audio_mastervolume \
+             assets/ppkantorski-[12].rgba:config/ultrahand/assets
+else
+# Switch 2: the pictures at twice the size (HiDPI), under the same names
+OUT_FILES += assets/ppkantorski-1-2x.rgba:config/ultrahand/assets:ppkantorski-1.rgba \
+             assets/ppkantorski-2-2x.rgba:config/ultrahand/assets:ppkantorski-2.rgba
+endif
+
+
 #---------------------------------------------------------------------------------
 # The build itself, and the nx / ounce / dist / sdout / clean targets
 #---------------------------------------------------------------------------------

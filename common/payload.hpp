@@ -88,6 +88,7 @@ namespace Payload {
     using PayloadConfigList = std::list<PayloadConfig>;
 
     void StageUsbPdTeardown(); // Signal dock USB-PD teardown before any spsmShutdown call
+    void RestoreOperationModePolicy(); // Undo StageUsbPdTeardown when the shutdown was refused
     HekateConfigList LoadHekateConfigList();
     HekateConfigList LoadIniConfigList();
     PayloadConfigList LoadPayloadList();

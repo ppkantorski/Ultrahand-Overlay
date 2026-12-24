@@ -222,7 +222,8 @@ def main():
 
         if assets_source.exists():
             for f in assets_source.iterdir():
-                if f.is_file():
+                # (the -2x pictures are Switch 2's, see the Makefile)
+                if f.is_file() and not f.stem.endswith("-2x"):
                     shutil.copy2(f, assets_dest)
                     print(f"Copied {f.name}")
         else:

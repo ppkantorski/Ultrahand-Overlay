@@ -2087,16 +2087,58 @@ void addPackageInfo(tsl::elm::List* list, const PackageHeader& packageHeader, co
 std::vector<u8> devImageData;
 constexpr s32 devImageWidth  = 121;
 constexpr s32 devImageHeight = 89;
-constexpr size_t devImageFrameSize = devImageWidth * devImageHeight * 2; // RGBA4444
+// The two pictures as loaded: devImageDrawW x devImageDrawH pixels (the drawing resolution, so
+// larger with HiDPI), RGBA8888 where the UI is drawn in it, else RGBA4444
+u32 devImageDrawW = devImageWidth, devImageDrawH = devImageHeight;
+size_t devImageFrameSize = 0;
 
 bool loadDevImages() {
     const std::string p1 = ASSETS_PATH + "ppkantorski-1.rgba";
     const std::string p2 = ASSETS_PATH + "ppkantorski-2.rgba";
     if (!isFile(p1) || !isFile(p2)) return false;
+    devImageDrawW = tsl::gfx::Renderer::physLength(devImageWidth);
+    devImageDrawH = tsl::gfx::Renderer::physLength(devImageHeight);
+    const size_t pixels = static_cast<size_t>(devImageDrawW) * devImageDrawH;
+    devImageFrameSize = pixels * (tsl::g_canvas8 ? 4 : 2);
     devImageData.resize(devImageFrameSize * 2);
-    constexpr size_t srcSize = devImageWidth * devImageHeight * 4;
-    return loadRGBA8888toRGBA4444(p1, devImageData.data(), srcSize) &&
-           loadRGBA8888toRGBA4444(p2, devImageData.data() + devImageFrameSize, srcSize);
+
+    // A file is the picture at 1x (121 x 89) to 4x (484 x 356), known by its size; fitted to the
+    // drawing resolution here, once. (Switch 2's bundle has the 2x ones, see the Makefile.)
+    const auto load = [&](const std::string& path, u8* dst) {
+        constexpr size_t oneX = static_cast<size_t>(devImageWidth) * devImageHeight * 4;
+        FILE* f = fopen(path.c_str(), "rb");
+        if (!f) return false;
+        std::unique_ptr<u8[]> src;
+        u32 scale = 0;
+        const long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+        for (u32 s = 1; s <= 4; ++s)
+            if (size == static_cast<long>(oneX * s * s)) scale = s;
+        if (scale && fseek(f, 0, SEEK_SET) == 0) {
+            src.reset(new (std::nothrow) u8[static_cast<size_t>(size)]);
+            if (src && fread(src.get(), 1, static_cast<size_t>(size), f) != static_cast<size_t>(size))
+                src.reset();
+        }
+        fclose(f);
+        if (!src) return false;
+
+        const u32 w = devImageWidth * scale, h = devImageHeight * scale;
+        if (w != devImageDrawW || h != devImageDrawH) {
+            std::unique_ptr<u8[]> fitted(new (std::nothrow) u8[pixels * 4]());
+            if (!fitted) return false;
+            tsl::gfx::resampleRGBA8888(src.get(), w, h, fitted.get(), devImageDrawW, devImageDrawH);
+            src = std::move(fitted);
+        }
+        if (tsl::g_canvas8) {
+            std::memcpy(dst, src.get(), pixels * 4);
+        } else {
+            for (size_t i = 0; i < pixels * 4; i += 2)
+                *dst++ = static_cast<u8>((src[i] & 0xF0u) | (src[i + 1] >> 4));
+        }
+        return true;
+    };
+    if (load(p1, devImageData.data()) && load(p2, devImageData.data() + devImageFrameSize)) return true;
+    devImageData.clear();
+    return false;
 }
 
 static u64  creatorStartTick = 0, nextBlinkTick = 0, blinkEndTick = 0;
@@ -2112,7 +2154,7 @@ static u64  devImageLastTick    = 0;     // previous frame tick for hold-pause d
 
 // minX / maxX: range of x positions that keep the image inside the table above
 void drawDevImage(tsl::gfx::Renderer* renderer, s32 minX, s32 maxX) {
-    if (devImageData.size() < devImageFrameSize * 2) return;
+    if (devImageData.empty()) return;
 
     const u64 now = armGetSystemTick();
     if (creatorStartTick == 0) {
@@ -2201,7 +2243,10 @@ void drawDevImage(tsl::gfx::Renderer* renderer, s32 minX, s32 maxX) {
         }
     }
     const u8* imageData = devImageData.data() + (useFrame2 ? devImageFrameSize : 0);
-    renderer->drawBitmapRGBA4444(devImageX, drawY, devImageWidth, devImageHeight, imageData, tsl::gfx::Renderer::s_opacity);
+    if (tsl::g_canvas8)
+        renderer->drawBitmapNative(devImageX, drawY, devImageDrawW, devImageDrawH, imageData);
+    else
+        renderer->drawBitmapRGBA4444Native(devImageX, drawY, devImageDrawW, devImageDrawH, imageData, tsl::gfx::Renderer::s_opacity);
 }
 
 
@@ -6854,7 +6899,7 @@ void executeInterpreterCommands(std::vector<std::vector<std::string>>&& commands
     auto workData = new InterpreterWorkData(std::move(commands), packagePath, selectedCommand);
     
     // Create and start thread directly with work data
-    const int result = threadCreate(&interpreterThread, backgroundInterpreter, workData, nullptr, stackSize, 0x2B, -2);
+    const int result = pluginThreadCreate(&interpreterThread, backgroundInterpreter, workData, nullptr, stackSize, 0x2B);
     if (result != 0) {
         // Handle thread creation failure
         setCommandFailed();
