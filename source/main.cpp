@@ -2001,9 +2001,6 @@ public:
                     }
                     auto glassIt = sectionIt->second.find("frosted_glass");
                     useFrostedGlass = (glassIt != sectionIt->second.end()) && (glassIt->second == TRUE_STR);
-                #ifdef __SWITCH2__
-                    useFrostedGlass = false;   // not on Switch 2 yet (its menu is hidden below)
-                #endif
                 }
             }
             
@@ -2036,9 +2033,7 @@ public:
 
             if (!limitedMemory) {   // not on 4 MB heaps: no wallpaper, and glass never runs there
                 addListItem(list, WALLPAPER, currentWallpaper, "wallpaperMenu");   // (its value colour: see OffValueListItem)
-            #ifndef __SWITCH2__   // (Frosted Glass has no screen capture on Switch 2 yet)
                 addListItem(list, FROSTED_GLASS, DROPDOWN_SYMBOL, "glassMenu");
-            #endif
             }
             addListItem(list, WIDGET, DROPDOWN_SYMBOL, "widgetMenu");
 
