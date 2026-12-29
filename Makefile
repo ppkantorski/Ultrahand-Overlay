@@ -164,7 +164,7 @@ OUT_FILES := lang/*.json:config/ultrahand/lang \
              themes/*.ini:config/ultrahand/themes \
              sounds/*.wav:config/ultrahand/sounds \
              .sounds/*.zip:config/ultrahand/.sounds \
-             wallpapers/*.rgba:config/ultrahand/wallpapers
+             $(foreach w,$(filter-out %_s2.rgba,$(wildcard wallpapers/*.rgba)),$(w):config/ultrahand/wallpapers)
 # Switch 1 only: the updater payload and the master volume patches
 ifneq ($(SWITCH2),1)
 OUT_FILES += payloads/*.bin:config/ultrahand/payloads \
@@ -174,6 +174,8 @@ else
 # Switch 2: the pictures at twice the size (HiDPI), under the same names
 OUT_FILES += assets/ppkantorski-1-2x.rgba:config/ultrahand/assets:ppkantorski-1.rgba \
              assets/ppkantorski-2-2x.rgba:config/ultrahand/assets:ppkantorski-2.rgba
+# ... and its 672x1080 wallpapers (<name>_s2.rgba), as <name>.rgba in place of the 448x720 ones
+OUT_FILES += $(foreach w,$(wildcard wallpapers/*_s2.rgba),$(w):config/ultrahand/wallpapers:$(patsubst %_s2.rgba,%.rgba,$(notdir $(w))))
 endif
 
 

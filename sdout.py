@@ -284,7 +284,8 @@ def main():
 
         if wallpapers_source.exists():
             for f in wallpapers_source.iterdir():
-                if f.is_file():
+                # (the _s2 ones are Switch 2's, see the Makefile)
+                if f.is_file() and not f.stem.endswith("_s2"):
                     shutil.copy2(f, wallpapers_dest)
                     print(f"Copied {f.name}")
         else:
