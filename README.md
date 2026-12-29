@@ -13,7 +13,7 @@
 
 [![Ultrahand Logo](.pics/banner.gif)](https://gbatemp.net/threads/ultrahand-overlay-the-fully-craft-able-overlay-executor.633560/)
 
-It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fork of [libtesla](https://github.com/WerWolv/libtesla), and replaces Tesla Menu directly. On Switch 1, existing Tesla overlays (`.ovl`) work as they are.
+It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fork of [libtesla](https://github.com/WerWolv/libtesla), and replaces Tesla Menu directly. On Switch 1, Tesla overlays (`.ovl`) work too; on Atmosphère 1.10.0 and newer they have to be built with a recent libnx. Switch 2 has no Tesla overlays: only ones built with libultrahand run there.
 
 ---
 
@@ -59,7 +59,7 @@ There are more and more overlays built on [libultrahand](https://github.com/ppka
 | [Fizeau](https://github.com/ppkantorski/Fizeau) | Color temperature, saturation, gamma and contrast | [averne](https://github.com/averne) |
 | [NX-FanControl](https://github.com/ppkantorski/NX-FanControl) | Custom fan curve | [Zathawo](https://github.com/Zathawo) |
 
-For more, see [Ultrahand Overlays](https://github.com/ppkantorski#ultrahand-overlays). An overlay has to be built for Switch 2 to run there.
+For more, see [Ultrahand Overlays](https://github.com/ppkantorski#ultrahand-overlays). To run on Switch 2, an overlay has to be built for it with libultrahand.
 
 ### For Package Devs
 Packages are INI files that build their own menus. They can use:
@@ -68,7 +68,7 @@ Packages are INI files that build their own menus. They can use:
 - **Dynamic UI:** toggles, sliders (with an icon, and a live start value such as the current volume or brightness), dropdowns, tables (written inline or loaded from a text file), notifications (title, duration, alignment, icon), `set-footer`, and `refresh` for the page, theme or wallpaper
 - **Status bar widget:** optional clock, temperature and battery
 - **Translations:** a package's `lang/<language>.json` translates its text in Ultrahand's language. `/switch/.packages/lang/` does the same for the root package and the package names, and `/switch/.overlays/lang/` for the overlay names
-- **Notifications:** `notify` / `notify-now` show a message from a script. A `.notify` JSON file in `/config/ultrahand/notifications/` queues one. A file that waited more than 3 s before an overlay could show it (e.g. while a non-libultrahand overlay was open) is dropped, unless it sets `"live": false`. With `"update": true` it can change while it is shown (see [NOTIFICATIONS.md](https://github.com/ppkantorski/libultrahand/blob/main/NOTIFICATIONS.md))
+- **Notifications:** `notify` / `notify-now` show a message from a script. A `.notify` JSON file in `/config/ultrahand/notifications/` queues one. A file that waited more than 3 s before an overlay could show it (e.g. while a plain Tesla overlay was open on Switch 1) is dropped, unless it sets `"live": false`. With `"update": true` it can change while it is shown (see [NOTIFICATIONS.md](https://github.com/ppkantorski/libultrahand/blob/main/NOTIFICATIONS.md))
 - **Placeholders:** values from INI, JSON, hex, list, file and time sources, hardware info (`{ams_version}`, `{hos_version}`, `{title_id}`, `{build_id}`, `{ram_vendor}`, `{local_ip}`, `{airplane_state}`, `{volume}`, `{master_volume}`, `{backlight}`, fuse data and more), plus math and string operations
 - **Conditions:** `try:` blocks, checks such as `path_exists` and `matching_val`, `erista:` / `mariko:` / `nx:` / `ounce:` blocks (`nx` is Switch 1, `ounce` is Switch 2), version checks, and conditions for showing an item or a toggle's state
 - **File operations:** copy, move, delete, rename, mkdir, touch, mirror, compare, flag, dot-clean
@@ -87,7 +87,7 @@ The [Wiki](https://github.com/ppkantorski/Ultrahand-Overlay/wiki) has the full d
 ### For Overlay Devs
 Overlays built on [libultrahand](https://github.com/ppkantorski/libultrahand) get all of `libultra` and work closely with Ultrahand:
 
-- **Tesla compatibility:** replaces libtesla directly, so existing overlays work as they are on Switch 1, and need only a rebuild for Switch 2
+- **Same API as libtesla:** it takes libtesla's place in your project, and your `tsl::` code stays. libtesla itself has no Switch 2 version, so an overlay that uses it has to move to libultrahand to run there
 - **Both consoles from one source:** `make` builds for Switch 1, `make ounce` for Switch 2
 - **Faster rendering:** quicker drawing than libtesla, with more shape primitives
 - **Bug fixes:** the title ID change foreground bug, the underscan bug and the screenshot transparency bug from stock libtesla are fixed
@@ -147,7 +147,7 @@ Menus, packages, themes, wallpapers and settings work as on Switch 1. What is di
 - **Wallpapers** can be 448×720 or 672×1080, still or animated. `extra/make_uaw.py --size 672x1080` makes an animated one
 - **Hold C to Open:** hold the `C` button for half a second to open or close the overlay. A shorter press still does what it does on the system. Turn it off in Settings > Miscellaneous
 - **Overlay Memory:** 32 to 64 MB, 48 MB by default. It is shared by nx-ovlloader, the open overlay and the picture on the screen, and changes without a restart
-- **Overlays** have to be built for Switch 2. Ones built for Switch 1 are listed as unsupported and can't be opened
+- **Overlays** have to be built for Switch 2 with libultrahand. Switch 1 overlays, Tesla ones included, are listed as unsupported and can't be opened
 - **System modules** are kaiHEN plugins in `/kaihen/plugins/`, and packages address them by name instead of a title ID
 - **Lock screen:** overlays stay off it by default (`on_lock_screen` in `config.ini`)
 
