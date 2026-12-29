@@ -4546,8 +4546,18 @@ static std::stack<ReturnContext> returnContextStack;
 // return context, only a plain back-out restores it.
 // ----------------------------------------------------------------------------------------
 
+// "open" from an item of a selection list (e.g. a list of games): the item, and once back, the
+// package item whose click opens the list again (see PackageMenu::update)
+static std::string reopenSelectionItem;
+static tsl::elm::ListItem* reopenSelectionListItem = nullptr;
+
 static void captureOpenReturnContext() {
-    if (!inPackageMenu && !inSubPackageMenu) {
+    // In a selection list: its page is on top of the stack (pushed as the list opened). The root
+    // package's is left out, as its own items are.
+    const bool inPackage   = inPackageMenu || inSubPackageMenu;
+    const bool inSelection = !inPackage && inSelectionMenu && !returnContextStack.empty() &&
+                             returnContextStack.top().packagePath != PACKAGE_PATH;
+    if (!inPackage && !inSelection) {
         // "open" fired outside an interactive package menu (e.g. from boot_package.ini or
         // exit_package.ini) — there's nothing meaningful to return to. Make sure no stale
         // file from an earlier session can be picked up later.
@@ -4567,16 +4577,18 @@ static void captureOpenReturnContext() {
     for (size_t i = 0, j = frames.size(); i < j / 2; ++i)
         std::swap(frames[i], frames[j - 1 - i]);
 
-    // Append the leaf: exactly where we are right now.
-    ReturnContext leaf;
-    leaf.packagePath = lastOpenPackagePath;
-    leaf.sectionName = lastOpenDropdownSection;
-    leaf.currentPage = lastOpenCurrentPage;
-    leaf.packageName = lastOpenPackageName;
-    leaf.pageHeader  = lastOpenPageHeader;
-    leaf.option      = s_lastFocusedItemText;
-    leaf.nestedLayer = lastOpenNestedLayer;
-    frames.push_back(std::move(leaf));
+    // Append the leaf: exactly where we are right now (a selection list's page is there already).
+    if (!inSelection) {
+        ReturnContext leaf;
+        leaf.packagePath = lastOpenPackagePath;
+        leaf.sectionName = lastOpenDropdownSection;
+        leaf.currentPage = lastOpenCurrentPage;
+        leaf.packageName = lastOpenPackageName;
+        leaf.pageHeader  = lastOpenPageHeader;
+        leaf.option      = s_lastFocusedItemText;
+        leaf.nestedLayer = lastOpenNestedLayer;
+        frames.push_back(std::move(leaf));
+    }
 
     FILE* file = fopen(OPEN_RETURN_CONTEXT_FILEPATH.c_str(), "w");
     if (!file)
@@ -4612,6 +4624,7 @@ static void captureOpenReturnContext() {
     // "Tetris" on Overlays), it would land on the first item, indistinguishable from the tab
     // never having been visited at all.
     fputLine(file, mainMenuLeftItem); fputLine(file, mainMenuRightItem);
+    if (inSelection) fputLine(file, s_lastFocusedItemText);   // the list's item
     fclose(file);
 }
 
@@ -4621,6 +4634,7 @@ struct OpenReturnContextData {
     std::vector<std::pair<std::string,std::string>> pageCursors; // restore into pkgPageCursors, indexed by nesting level
     std::string mainMenuLeftItem;  // restore into the global of the same name (MainMenu tab memory)
     std::string mainMenuRightItem; // restore into the global of the same name (MainMenu tab memory)
+    std::string selectionItem;     // the leaf's option is a selection list: open it on this item
 };
 
 // Reads and deletes OPEN_RETURN_CONTEXT_FILEPATH (single-use, regardless of outcome).
@@ -4714,11 +4728,13 @@ static bool loadOpenReturnContext(OpenReturnContextData& out) {
     // MainMenu's own left/right tab cursor memory. Same optional-tail treatment as the page
     // cursors above: a parse failure here only loses tab-memory restoration, never the
     // leaf/ancestor restore itself.
-    std::string mainMenuLeftItemRead, mainMenuRightItemRead;
+    std::string mainMenuLeftItemRead, mainMenuRightItemRead, selectionItemRead;
     if (ok) {
         if (!readLine(mainMenuLeftItemRead) || !readLine(mainMenuRightItemRead)) {
             mainMenuLeftItemRead.clear();
             mainMenuRightItemRead.clear();
+        } else {
+            readLine(selectionItemRead);   // (only there for a selection list)
         }
     }
 
@@ -4739,6 +4755,7 @@ static bool loadOpenReturnContext(OpenReturnContextData& out) {
     out.pageCursors = std::move(pageCursors);
     out.mainMenuLeftItem  = std::move(mainMenuLeftItemRead);
     out.mainMenuRightItem = std::move(mainMenuRightItemRead);
+    out.selectionItem     = std::move(selectionItemRead);
     return !out.leaf.packagePath.empty() && isDirectory(out.leaf.packagePath);
 }
 
@@ -7341,6 +7358,13 @@ bool drawCommandsMenu(
                                         jumpItemExactMatch.store(true, release);
                                     }
 
+                                    // Opened again after an "open" from it: on the item that was used
+                                    if (!reopenSelectionItem.empty()) {
+                                        jumpItemName = std::move(reopenSelectionItem);
+                                        jumpItemValue.clear();
+                                        reopenSelectionItem.clear();
+                                    }
+
                                     //tsl::shiftItemFocus(listItem);
 
                                     pushReturnContext(packagePath, dropdownSection, currentPage, packageName, pageHeader, cleanOptionName, nestedLayer);
@@ -7365,6 +7389,8 @@ bool drawCommandsMenu(
                             }
                             return false;
                         });
+                        if (!reopenSelectionItem.empty() && !reopenSelectionListItem && cleanOptionName == jumpItemName)
+                            reopenSelectionListItem = listItem;
                     }
                     onlyTables = false;
                     
@@ -7720,6 +7746,8 @@ public:
         lastOpenPageHeader      = pageHeader;
         lastOpenNestedLayer     = nestedLayer;
 
+        reopenSelectionListItem = nullptr;   // (this page's, set as it is built)
+
         auto* list = new tsl::elm::List();
 
         packageIniPath = packagePath + packageName;
@@ -7776,6 +7804,15 @@ public:
         if (showWidget)
             rootFrame->m_showWidget = true;
         return rootFrame;
+    }
+
+    // Back from an overlay that an item of a selection list opened: the list opens again over this
+    // page before its first frame is drawn, as a click on it does (without the sound and click).
+    virtual void update() override {
+        if (reopenSelectionItem.empty()) return;
+        if (tsl::elm::ListItem* const item = std::exchange(reopenSelectionListItem, nullptr))
+            item->tsl::elm::Element::onClick(KEY_A);
+        reopenSelectionItem.clear();   // (the list isn't there any more, or can't be opened)
     }
 
     /**
@@ -10053,6 +10090,8 @@ public:
                 // next time they swipe to it).
                 mainMenuLeftItem  = restoreData.mainMenuLeftItem;
                 mainMenuRightItem = restoreData.mainMenuRightItem;
+
+                reopenSelectionItem = std::move(restoreData.selectionItem);
 
                 const ReturnContext& rootLevel = restoreData.ancestors.empty() ? leaf : restoreData.ancestors.front();
                 loadPackageTranslations(rootLevel.packagePath);
