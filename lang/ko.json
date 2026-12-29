@@ -52,6 +52,7 @@
     "INPUT_SETTINGS": "입력 설정",
     "LAUNCH_COMBOS": "실행 콤보",
     "SWIPE_TO_OPEN": "스와이프하여 열기",
+    "HOLD_C_TO_OPEN": "C 길게 눌러 열기",
     "BUTTON_HAPTICS": "버튼 진동",
     "TOUCH_HAPTICS": "터치 진동",
     "HOME_SHORTCUT": "HOME 바로가기",

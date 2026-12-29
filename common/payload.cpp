@@ -166,6 +166,14 @@ namespace Payload {
         }
     }
 
+    void RestoreOperationModePolicy() {
+        // The system's own policy (it follows the dock) again
+        if (R_SUCCEEDED(ommInitialize())) {
+            (void)ommSetOperationModePolicy(OmmOperationModePolicy_Auto);
+            ommExit();
+        }
+    }
+
     HekateConfigList LoadHekateConfigList() {
         HekateConfigList configs;
         auto newConfigs = ParseHekateIni("sdmc:/bootloader/hekate_ipl.ini", configs);
