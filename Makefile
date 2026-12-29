@@ -109,15 +109,6 @@ CFLAGS += -DUSING_LOGGING_DIRECTIVE=1
 # Exception wrap utilization (for smaller compilation size)
 CFLAGS += -DUSE_EXCEPTION_WRAP=1
 
-# Switch 2: downloads use devkitPro's Switch 1 curl and mbedtls (switch2_rules keeps the
-# Switch 1 portlibs on the path; they use only the C library and libnx's sockets, which
-# libounce has). NO_DOWNLOADS=1 builds without them (downloads then fail at once).
-ifeq ($(SWITCH2),1)
-ifeq ($(NO_DOWNLOADS),1)
-CFLAGS += -DULTRAHAND_NO_CURL=1
-endif
-endif
-
 # Requires USE_EXCEPTION_WRAP and inclusion of exception_wrap.hpp in main
 LDFLAGS += -Wl,-wrap,__cxa_throw \
            -Wl,-wrap,_Unwind_Resume \
@@ -157,9 +148,6 @@ LDFLAGS  += -flto=$(ULTRA_NPROC)
 # backend, which draws the overlay in place of vi.
 include ${TOPDIR}/lib/libultrahand/ultrahand_switch2.mk
 ifeq ($(SWITCH2),1)
-ifeq ($(NO_DOWNLOADS),1)
-LIBS := $(filter-out -lcurl -lmbedtls -lmbedx509 -lmbedcrypto,$(LIBS))
-endif
 # Switch 1's hekate / reboot-to-payload code is left out (its callers are Switch 1 only).
 EXCLUDE_SOURCES := ams_bpc.c payload.cpp reboot_to_payload.c rtc_r2p.cpp util.cpp
 endif

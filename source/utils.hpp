@@ -981,7 +981,7 @@ void unpackDeviceInfo() {
     readKaihenVersion(kaihenVersion, sizeof(kaihenVersion));
     usingEmunand = false;
     hekateVersion = UNAVAILABLE_SELECTION;
-    const std::string ns2LoaderVer = loaderVersion();   // (its plugin header, else its loader info)
+    const std::string ns2LoaderVer = getLoaderVersion();   // (its plugin header, else its loader info)
     ovlloaderVersion = ns2LoaderVer.empty() ? UNAVAILABLE_SELECTION : ns2LoaderVer;
     memorySize = "12 GB LPDDR5X";   // every Switch 2: 2 x 6 GB (SK hynix, Samsung or Micron)
     is8GBEnabled = true;
@@ -2096,8 +2096,8 @@ bool loadDevImages() {
     const std::string p1 = ASSETS_PATH + "ppkantorski-1.rgba";
     const std::string p2 = ASSETS_PATH + "ppkantorski-2.rgba";
     if (!isFile(p1) || !isFile(p2)) return false;
-    devImageDrawW = tsl::gfx::Renderer::physLength(devImageWidth);
-    devImageDrawH = tsl::gfx::Renderer::physLength(devImageHeight);
+    devImageDrawW = tsl::gfx::Renderer::toPixels(devImageWidth);
+    devImageDrawH = tsl::gfx::Renderer::toPixels(devImageHeight);
     const size_t pixels = static_cast<size_t>(devImageDrawW) * devImageDrawH;
     devImageFrameSize = pixels * (tsl::g_canvas8 ? 4 : 2);
     devImageData.resize(devImageFrameSize * 2);
@@ -2125,7 +2125,7 @@ bool loadDevImages() {
         if (w != devImageDrawW || h != devImageDrawH) {
             std::unique_ptr<u8[]> fitted(new (std::nothrow) u8[pixels * 4]());
             if (!fitted) return false;
-            tsl::gfx::resampleRGBA8888(src.get(), w, h, fitted.get(), devImageDrawW, devImageDrawH);
+            tsl::gfx::resizeBitmap(src.get(), w, h, fitted.get(), devImageDrawW, devImageDrawH);
             src = std::move(fitted);
         }
         if (tsl::g_canvas8) {

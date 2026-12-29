@@ -1254,6 +1254,17 @@ private:
                 size_t removed = 0;
                 for (const char* key : {"switch2_style", "page_recall", "launch_recall"})
                     removed += keys.erase(key);
+            #ifdef __SWITCH2__
+                // (test builds before 2.7.0)
+                for (const char* key : {"ounce_rotation", "ounce_resolution", "ounce_touch_space",
+                                        "ounce_handheld_square", "ounce_hid_probe"})
+                    removed += keys.erase(key);
+                if (const auto memoryIt = ini.find(MEMORY_STR); memoryIt != ini.end()) {
+                    removed += memoryIt->second.erase("custom_overlay_memory_MB");   // (Switch 1's slider)
+                    if (memoryIt->second.empty())
+                        ini.erase(memoryIt);
+                }
+            #endif
                 if (removed)
                     saveIniFileData(ULTRAHAND_CONFIG_INI_PATH, ini);
             }
@@ -1448,11 +1459,6 @@ private:
         if (isVersionGreaterOrEqual(versionLabel.c_str(), APP_VERSION) && versionLabel != APP_VERSION)
             listItem->setValueColor(tsl::onTextColor);
     
-    #if defined(ULTRAHAND_NO_CURL)
-        // No downloads: the button does nothing.
-        listItem->disableClickAnimation();
-        list->addItem(listItem);
-    #else
         listItem->setClickListener([this, listItem](uint64_t keys) {
             static bool executingCommands = false;
             if (runningInterpreter.load(acquire)) {
@@ -1464,10 +1470,10 @@ private:
 
                     // Handle nx-ovlloader reloading if necessary
                 #if defined(__SWITCH2__)
-                    // (kaiHEN's plugin: loaderVersion() is the running one, read once; the
+                    // (kaiHEN's plugin: getLoaderVersion() is the running one, read once; the
                     // header of /kaihen/plugins/nx-ovlloader/nx-ovlloader.nso, read again, the one now on
                     // the SD card; up to 2.0.4 the plugin was "ovll")
-                    const std::string versionBefore = loaderVersion();
+                    const std::string versionBefore = getLoaderVersion();
                     std::string versionAfter = cleanVersionLabel(ult::module::version("nx-ovlloader", "nx-ovlloader"));
                     if (versionAfter.empty())
                         versionAfter = cleanVersionLabel(ult::module::version("ovll", "nx-ovlloader"));
@@ -1579,7 +1585,6 @@ private:
             return true;
         });
         list->addItem(listItem);
-    #endif
     }
 
     // Creates a toggle bound to `state` and the INI key `iniKeyStr`. The key is always a
@@ -2129,12 +2134,10 @@ public:
         } else if (dropdownSelection == "softwareUpdateMenu") {
             const std::string fullVersionLabel = cleanVersionLabel(parseValueFromIniSection((SETTINGS_PATH+"RELEASE.ini"), "Release Info", "latest_version"));
 
-        #if !defined(ULTRAHAND_NO_CURL)   // (none where it can't be installed; both consoles share RELEASE.ini's version)
             if (isVersionGreaterOrEqual(fullVersionLabel.c_str(), APP_VERSION) && fullVersionLabel != APP_VERSION && tsl::notification) {
                 tsl::notification->showNow(NOTIFY_HEADER + NEW_UPDATE_IS_AVAILABLE, 23);
             
             }
-        #endif
             
             addHeader(list, SOFTWARE_UPDATE);
             addUpdateButton(list, UPDATE_ULTRAHAND, fullVersionLabel);
@@ -2142,7 +2145,7 @@ public:
             PackageHeader overlayHeader;
             overlayHeader.title = "Ultrahand Overlay";
             // e.g. "2.6.0 | nx-ovlloader 2.0.3" (display only)
-            overlayHeader.version = std::string(APP_VERSION) + " " + DIVIDER_SYMBOL + " nx-ovlloader " + loaderVersion();
+            overlayHeader.version = std::string(APP_VERSION) + " " + DIVIDER_SYMBOL + " nx-ovlloader " + getLoaderVersion();
             overlayHeader.creator = "ppkantorski";
             overlayHeader.about = ULTRAHAND_ABOUT;
             overlayHeader.credits = ULTRAHAND_CREDITS_START+"WerWolv, HookedBehemoth, B3711, ComplexNarrative, ssky, MasaGratoR, meha,"+ULTRAHAND_CREDITS_END;
@@ -9623,7 +9626,7 @@ public:
 
 // Extract the settings initialization logic into a separate method
 void initializeSettingsAndDirectories() {
-    versionLabel = cleanVersionLabel(APP_VERSION) + " " + DIVIDER_SYMBOL + " " + loaderTitle + " " + loaderVersion();
+    versionLabel = cleanVersionLabel(APP_VERSION) + " " + DIVIDER_SYMBOL + " " + loaderTitle + " " + getLoaderVersion();
 
     // Create necessary directories
     // (FLAGS_PATH and ASSETS_PATH are covered by their notifications/ subfolders:
@@ -9732,6 +9735,7 @@ void initializeSettingsAndDirectories() {
     // (e.g. set by another tool) is that size recorded, so the slider can return to it.
     // An existing value is never touched. (Heap sizes are multiples of 2 MB, so the
     // value passes the Settings page's ">= 12 and even" check.)
+    #ifndef __SWITCH2__   // (its slider sets the loader's heap: fixed sizes)
     {
         auto& memSec = iniData[MEMORY_STR];
         if (memSec.count("custom_overlay_memory_MB") == 0) {
@@ -9742,6 +9746,7 @@ void initializeSettingsAndDirectories() {
             }
         }
     }
+    #endif
 
     // Launcher-only keys (variables also set by parseOverlaySettings where accessible,
     // the rest are static to main.cpp so setDefaultValue is still needed here)
@@ -10171,9 +10176,7 @@ public:
             executeIniCommands(PACKAGE_PATH + EXIT_PACKAGE_FILENAME, "exit");
         pendingExitPackage.store(false, std::memory_order_release); // consumed
 
-#ifndef ULTRAHAND_NO_CURL
         curl_global_cleanup(); // safe cleanup
-#endif
     }
     
 };
