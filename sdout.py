@@ -11,6 +11,10 @@
 #   and extracts dependencies, organizes their contents, and packages everything
 #   into `sdout.zip` — which can be extracted directly to the root of an SD card.
 #
+#   `python3 sdout.py ounce` makes `sdout-ounce.zip` for Switch 2 instead, from what
+#   `make ounce` left in `out/` and nx-ovlloader's Switch 2 zip. To use a zip of your
+#   own in place of its latest release: `python3 sdout.py ounce nx-ovlloader-ounce.zip`
+#
 # Related Projects:
 #   - Ultrahand Overlay: https://github.com/ppkantorski/Ultrahand-Overlay
 #   - nx-ovlloader: https://github.com/ppkantorski/nx-ovlloader
@@ -33,6 +37,7 @@
 
 import os
 import shutil
+import sys
 import zipfile
 import requests
 from pathlib import Path
@@ -69,7 +74,7 @@ def create_zip_without_metadata(source_dir, output_zip):
             # Write an explicit entry for empty directories
             if not files and not dirs:
                 dir_arcname = os.path.relpath(root, source_dir) + '/'
-                zipf.mkdir(dir_arcname)
+                zipf.writestr(dir_arcname, '')
                 continue
 
             for file in files:
@@ -82,8 +87,65 @@ def create_zip_without_metadata(source_dir, output_zip):
                 zipf.write(file_path, arcname)
     print(f"Created {output_zip}")
 
+def check_console(ovl, switch2):
+    """Stops when an overlay is missing, or was built for the other console (its signature)"""
+    if not ovl.exists():
+        raise SystemExit(f"{ovl} is missing: run `make {'ounce' if switch2 else 'nx'}` first")
+    if (ovl.read_bytes()[-5:] == b"ULTR2") != switch2:
+        raise SystemExit(f"{ovl} was built for the other console: run `make {'ounce' if switch2 else 'nx'}` first")
+
+# Folders on the SD card (Switch 1 adds its own)
+FOLDERS = [
+    "config/ultrahand",
+    "config/ultrahand/downloads",
+    "config/ultrahand/flags",
+    "config/ultrahand/flags/notifications",
+    "config/ultrahand/lang",
+    "config/ultrahand/notifications",
+    "config/ultrahand/sounds",
+    "config/ultrahand/themes",
+    "config/ultrahand/wallpapers",
+    "switch/.overlays",
+    "switch/.packages",
+    "config/ultrahand/.sounds",
+    "config/ultrahand/assets",
+    "config/ultrahand/assets/notifications",
+]
+
+def main_ounce(loader=None):
+    """sdout-ounce.zip: out/ of `make ounce` and nx-ovlloader's kaiHEN plugin"""
+    script_dir = Path.cwd()
+    out_dir = script_dir / "out"
+    output_zip = script_dir / "sdout-ounce.zip"
+    check_console(out_dir / "switch/.overlays/ovlmenu.ovl", True)
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        sdout_dir = Path(temp_dir) / "sdout"
+        for folder in FOLDERS:
+            (sdout_dir / folder).mkdir(parents=True, exist_ok=True)
+        (sdout_dir / "config/ultrahand/flags/NTP_SYNC_PENDING.flag").touch()
+
+        if loader is None:
+            loader = Path(temp_dir) / "nx-ovlloader-ounce.zip"
+            download_file(
+                "https://github.com/ppkantorski/nx-ovlloader/releases/latest/download/nx-ovlloader-ounce.zip",
+                loader
+            )
+        extract_zip(loader, sdout_dir)
+        if not (sdout_dir / "kaihen/plugins/nx-ovlloader/nx-ovlloader.nso").exists():
+            raise SystemExit(f"{loader} has no nx-ovlloader plugin")
+
+        shutil.copytree(out_dir, sdout_dir, dirs_exist_ok=True)
+        if (sdout_dir / "atmosphere").exists():
+            raise SystemExit("out/ has Switch 1 files in it: run `make clean` and `make ounce`")
+        if output_zip.exists():
+            output_zip.unlink()
+        create_zip_without_metadata(sdout_dir, output_zip)
+    print(f"\n✓ Successfully created sdout-ounce.zip!\nLocation: {output_zip}")
+
 def main():
     script_dir = Path.cwd()
+    check_console(script_dir / "ovlmenu.ovl", False)
     sdout_dir = script_dir / "sdout"
     sdout_zip = script_dir / "sdout.zip"
     temp_dir = tempfile.mkdtemp()
@@ -100,22 +162,8 @@ def main():
         
         # Step 1: Create sdout folder structure
         print("Creating folder structure...")
-        folders = [
-            "config/ultrahand",
-            "config/ultrahand/downloads",
-            "config/ultrahand/flags",
-            "config/ultrahand/flags/notifications",
-            "config/ultrahand/lang",
-            "config/ultrahand/notifications",
+        folders = FOLDERS + [
             "config/ultrahand/payloads",
-            "config/ultrahand/sounds",
-            "config/ultrahand/themes",
-            "config/ultrahand/wallpapers",
-            "switch/.overlays",
-            "switch/.packages",
-            "config/ultrahand/.sounds",
-            "config/ultrahand/assets",
-            "config/ultrahand/assets/notifications",
             "atmosphere/exefs_patches/audio_mastervolume"
         ]
         
@@ -289,4 +337,7 @@ def main():
         raise
     
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "ounce":
+        main_ounce(Path(sys.argv[2]) if len(sys.argv) > 2 else None)
+    else:
+        main()

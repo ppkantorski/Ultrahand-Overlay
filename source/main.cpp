@@ -1829,7 +1829,7 @@ private:
     static inline u8 s_glassColor[3] = {0, 0, 0};          // glass_red, glass_green, glass_blue
     static inline const GlassBar kGlassBars[5] = {
         { &BLUR,     &ult::glassBlurRadius, "glass_blur_radius", 1, 7,  1 },
-        { &DARKNESS, &ult::glassDarkness,   "glass_darkness",    0, 12, 5 },
+        { &DARKNESS, &ult::glassDarkness,   "glass_darkness",    0, 12, ult::kGlassDarknessDefault },
         { &RED,      &s_glassColor[0],      "glass_red",         0, 15, 0 },
         { &GREEN,    &s_glassColor[1],      "glass_green",       0, 15, 0 },
         { &BLUE,     &s_glassColor[2],      "glass_blue",        0, 15, 0 },
@@ -9017,7 +9017,7 @@ public:
             if (packageFileOut) {
                 // Names with icons in front ("\uE040  Shutdown") are still translated: applyLangReplacements
                 // matches past them. Only written when there is no package.ini; updating removes one left
-                // exactly as a release from 2.2.0 to 2.6.4 wrote it (update.ini, by its CRC32), so this
+                // exactly as a release from 2.1.0 to 2.6.5 wrote it (update.ini, by its CRC32), so this
                 // replaces it.
                 constexpr const char packageContent[] =
                     "[Controls]\n[  Sleep Mode]\nhibernate\nexit\n\n"

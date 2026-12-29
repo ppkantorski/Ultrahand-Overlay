@@ -52,6 +52,7 @@
     "INPUT_SETTINGS": "输入设置",
     "LAUNCH_COMBOS": "启动组合键",
     "SWIPE_TO_OPEN": "滑动打开",
+    "HOLD_C_TO_OPEN": "长按 C 打开",
     "BUTTON_HAPTICS": "按键震动",
     "TOUCH_HAPTICS": "触控震动",
     "HOME_SHORTCUT": "HOME快捷键",

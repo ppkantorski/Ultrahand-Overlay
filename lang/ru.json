@@ -52,6 +52,7 @@
     "INPUT_SETTINGS": "Настройки ввода",
     "LAUNCH_COMBOS": "Комбинации запуска",
     "SWIPE_TO_OPEN": "Открытие свайпом",
+    "HOLD_C_TO_OPEN": "Открытие удержанием C",
     "BUTTON_HAPTICS": "Отдача кнопок",
     "TOUCH_HAPTICS": "Отдача касаний",
     "HOME_SHORTCUT": "Ярлык Home",

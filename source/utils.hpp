@@ -3577,7 +3577,7 @@ namespace {
             case 13: value = ult::to_string(gpuIDDQ); break;
             case 14: value = ult::to_string(socSpeedo0); break;
             case 15: value = ult::to_string(socIDDQ); break;
-            case 16: value = getTitleIdAsString(); break;
+            case 16: value = getGameTitleIdAsString(); break;
             case 17: value = getBuildIdAsString(); break;
             case kLocalIp:   // with airplane mode: one nifm session for both
                 value = getLocalIpAddress(&g_generalValues[kAirplaneState]);
