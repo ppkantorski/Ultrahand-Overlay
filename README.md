@@ -15,7 +15,6 @@
 
 It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fork of [libtesla](https://github.com/WerWolv/libtesla), and replaces Tesla Menu directly. On Switch 1, existing Tesla overlays (`.ovl`) work as they are.
 
-
 ---
 
 ## Screenshots
@@ -30,7 +29,7 @@ It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fo
 - Opens from any game with a hotkey or a swipe, without suspending the game
 - Launch and manage overlays and packages, each with its own key combo if you like
 - Install and run community packages from [Ultrahand Packages](https://github.com/ppkantorski/Ultrahand-Packages)
-- Change the volume, backlight, Airplane Mode and other system settings on the fly, with a master volume that can apply in handheld only, docked only or both (up to 150% on Switch, with the included audio patch)
+- Change the volume, backlight, Airplane Mode and other system settings on the fly, with a master volume that can apply in handheld only, docked only or both (up to 150% on Switch 1, with the included audio patch)
 - Live progress for downloads, copies and installs
 - Touch works everywhere: scrolling, tapping, long-tap and swipes
 - Home Shortcut: press `PLUS` (or tap the logo) in Settings to close Ultrahand and go HOME, or hold it for quick settings
@@ -40,8 +39,8 @@ It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fo
 - Themes and sound packs, with theme settings for the logo, text border, lines, selection highlight, versions and label colors
 - Wallpapers: still `.rgba` and `.png` or animated `.uaw`, each with its own exposure, brightness, highlights, shadows, contrast, black point, saturation, vibrance, warmth, tint and transparency
     - [Wallpaper Designer](https://ppkantorski.github.io/Ultrahand-Wallpaper/) in the browser: crop, adjust and export `.rgba` wallpapers (448×720) ready to copy over
-- Frosted Glass: a blurred live view of the game behind the menu instead of a flat background, with blur, darkness and color settings (on Switch, with a 6 MB or larger heap)
-- Full color wallpapers and glass (on Switch, with a 10 MB heap; 4-bit color below that)
+- Frosted Glass: a blurred live view of the game behind the menu instead of a flat background, with blur, darkness and color settings (on Switch 1, with a 6 MB or larger heap)
+- Full color wallpapers and glass (on Switch 1, with a 10 MB heap; 4-bit color below that)
 - Notifications: packages and other sysmodules or apps can send messages to the overlay with JSON `.notify` files, with an optional Switch 2 style
 - Live notifications that change in place while they are shown, such as the progress of a transfer
 
@@ -71,7 +70,7 @@ Packages are INI files that build their own menus. They can use:
 - **Translations:** a package's `lang/<language>.json` translates its text in Ultrahand's language. `/switch/.packages/lang/` does the same for the root package and the package names, and `/switch/.overlays/lang/` for the overlay names
 - **Notifications:** `notify` / `notify-now` show a message from a script. A `.notify` JSON file in `/config/ultrahand/notifications/` queues one. A file that waited more than 3 s before an overlay could show it (e.g. while a non-libultrahand overlay was open) is dropped, unless it sets `"live": false`. With `"update": true` it can change while it is shown (see [NOTIFICATIONS.md](https://github.com/ppkantorski/libultrahand/blob/main/NOTIFICATIONS.md))
 - **Placeholders:** values from INI, JSON, hex, list, file and time sources, hardware info (`{ams_version}`, `{hos_version}`, `{title_id}`, `{build_id}`, `{ram_vendor}`, `{local_ip}`, `{airplane_state}`, `{volume}`, `{master_volume}`, `{backlight}`, fuse data and more), plus math and string operations
-- **Conditions:** `try:` blocks, checks such as `path_exists` and `matching_val`, `erista:` / `mariko:` / `nx:` / `ounce:` blocks (`nx` is Switch, `ounce` is Switch 2), version checks, and conditions for showing an item or a toggle's state
+- **Conditions:** `try:` blocks, checks such as `path_exists` and `matching_val`, `erista:` / `mariko:` / `nx:` / `ounce:` blocks (`nx` is Switch 1, `ounce` is Switch 2), version checks, and conditions for showing an item or a toggle's state
 - **File operations:** copy, move, delete, rename, mkdir, touch, mirror, compare, flag, dot-clean
 - **Download and extraction:** download with retry and unzip. The first download does a one-time NTP sync with `pool.ntp.org`, so SSL handshakes don't fail on a wrong clock
 - **INI editing:** get/set values and keys, add/rename/remove sections and keys, bulk edits by pattern
@@ -81,15 +80,15 @@ Packages are INI files that build their own menus. They can use:
 - **One package for both consoles:** `;system=nx` or `;system=ounce` on an item or in the package's header shows it only where it works
 - **Protected files:** deletes, moves, copies, downloads and unzips can't touch the console's own files, such as its installed games, saves, emuMMC and boot files
 - **System modules:** start, stop and restart them, and check whether one is installed or running. On Switch 2 these are kaiHEN plugins, by name (`module restart sys-tune`)
-- **System control:** reboot (on Switch also to a Hekate boot entry, ini, UMS or payload), shutdown, sleep, Airplane Mode, volume, master volume, backlight, region
+- **System control:** reboot (on Switch 1 also to a Hekate boot entry, ini, UMS or payload), shutdown, sleep, Airplane Mode, volume, master volume, backlight, region
 
 The [Wiki](https://github.com/ppkantorski/Ultrahand-Overlay/wiki) has the full documentation.
 
 ### For Overlay Devs
 Overlays built on [libultrahand](https://github.com/ppkantorski/libultrahand) get all of `libultra` and work closely with Ultrahand:
 
-- **Tesla compatibility:** replaces libtesla directly, so existing overlays work as they are
-- **Both consoles from one source:** `make` builds for Switch, `make ounce` for Switch 2
+- **Tesla compatibility:** replaces libtesla directly, so existing overlays work as they are on Switch 1, and need only a rebuild for Switch 2
+- **Both consoles from one source:** `make` builds for Switch 1, `make ounce` for Switch 2
 - **Faster rendering:** quicker drawing than libtesla, with more shape primitives
 - **Bug fixes:** the title ID change foreground bug, the underscan bug and the screenshot transparency bug from stock libtesla are fixed
 - **Touch:** proper scrolling, tap, long-tap and swipe handling (libtesla's touch support is limited)
@@ -113,9 +112,9 @@ See [libultrahand](https://github.com/ppkantorski/libultrahand) for the full doc
 
 ## Installation
 
-> Pick the download for your console. The Switch and Switch 2 files don't work on the other one.
+> Pick the download for your console. The Switch 1 and Switch 2 files don't work on the other one.
 
-### Switch
+### Switch 1
 
 **Quick install (recommended):** download the latest [`sdout.zip`](https://github.com/ppkantorski/Ultrahand-Overlay/releases/latest/download/sdout.zip) and extract it to the root of your SD card. It has everything: nx-ovlloader, `ovlmenu.ovl`, language files, themes, sound packs and the folders they go in. Reboot, then open Ultrahand with the default hotkey (`ZL+ZR+DDOWN`) or any Tesla combo.
 
@@ -142,13 +141,13 @@ On the first launch, Ultrahand creates `/config/ultrahand/` and a starter `packa
 
 ## Switch 2
 
-Menus, packages, themes, wallpapers and settings work as on Switch. What is different:
+Menus, packages, themes, wallpapers and settings work as on Switch 1. What is different:
 
-- **HiDPI:** the overlay is drawn at 672×1080, 1.5 times Switch's 448×720, so text and icons are sharp on the 1080p screen. It is on by default (`hidpi` in `config.ini`), and turns itself off when there isn't enough memory for it
+- **HiDPI:** the overlay is drawn at 672×1080, 1.5 times Switch 1's 448×720, so text and icons are sharp on the 1080p screen. It is on by default (`hidpi` in `config.ini`), and turns itself off when there isn't enough memory for it
 - **Wallpapers** can be 448×720 or 672×1080, still or animated. `extra/make_uaw.py --size 672x1080` makes an animated one
 - **Hold C to Open:** hold the `C` button for half a second to open or close the overlay. A shorter press still does what it does on the system. Turn it off in Settings > Miscellaneous
 - **Overlay Memory:** 32 to 64 MB, 48 MB by default. It is shared by nx-ovlloader, the open overlay and the picture on the screen, and changes without a restart
-- **Overlays** have to be built for Switch 2. Ones built for Switch are listed as unsupported and can't be opened
+- **Overlays** have to be built for Switch 2. Ones built for Switch 1 are listed as unsupported and can't be opened
 - **System modules** are kaiHEN plugins in `/kaihen/plugins/`, and packages address them by name instead of a title ID
 - **Lock screen:** overlays stay off it by default (`on_lock_screen` in `config.ini`)
 
@@ -176,7 +175,7 @@ Not available on Switch 2:
 | `L` / `R` | Jump to the top / bottom of the list |
 | `ZL` / `ZR` | Page up / down (hold to scroll fast) |
 | `R` during a command | Stop the running command |
-| `B` during a command | Hide the overlay and let the command finish |
+| `X` during a command | Hide the overlay and let the command finish |
 | Swipe in from the edge | Open Ultrahand (instead of the key combo) |
 | Hold `C` (Switch 2) | Open or close Ultrahand (Hold C to Open) |
 | Tap a notification (touch) | Dismiss it |
@@ -191,7 +190,7 @@ Press `PLUS` on the main screen to open Settings.
 - **Language:** the UI language (from `/config/ultrahand/lang/`)
 - **Notifications:** how notifications behave, and API notification settings
   - Silence them, set the maximum number shown, turn the startup notification on or off, Switch 2 style
-  - Other sysmodules and apps can send notifications with `.notify` JSON files in `/config/ultrahand/notifications/`, filtered per app, with 50×50 RGBA icons
+  - Other sysmodules and apps can send notifications with `.notify` JSON files in `/config/ultrahand/notifications/`, filtered per app, with square RGBA icons (8 to 128 px)
   - **API Toggle Hotkey:** hold `MINUS` for about 4s to turn API notifications on or off
 - **System:** device info, and Overlay Memory (4 / 6 / 8 / 10 MB, or more if set elsewhere; 32 to 64 MB on Switch 2)
   - **Tools** (next page): restore defaults, restore the root package, clean system INIs, dot clean the SD card, NTP time sync. Hold `A` to run one
@@ -200,16 +199,16 @@ Press `PLUS` on the main screen to open Settings.
   - **Theme Settings** (next page): uniform logo, dynamic logo, dynamic tables, text border, bottom line, divider lines, edge line, selection background / text / value, Switch 2 style
   - Version settings (Ultrahand version, overlay and package versions, clean version labels) and label colors
 - **Sounds:** pick a sound pack from `/config/ultrahand/.sounds/`
-- **Wallpaper:** set a background wallpaper (`.rgba`, `.png` or animated `.uaw`; 448×720 px, also 672×1080 on Switch 2; needs a 6 MB+ heap on Switch). Press `Y` to filter by all, videos or images
+- **Wallpaper:** set a background wallpaper (`.rgba`, `.png` or animated `.uaw`; 448×720 px, also 672×1080 on Switch 2; needs a 6 MB+ heap on Switch 1). Press `Y` to filter by all, videos or images
   - **Wallpaper Settings** (next page): light and color adjustments and transparency for the current wallpaper. Press `Y` on a slider to reset it
-- **Frosted Glass** (6 MB+ heap on Switch): turn it on or off, blur, darkness, and either the theme's background color or your own RGB
+- **Frosted Glass** (6 MB+ heap on Switch 1): turn it on or off, blur, darkness, and either the theme's background color or your own RGB
 - **Widget:** turn status bar items on or off:
   - Clock, SOC temperature, PCB temperature, battery
   - Backdrop, extended backdrop, border
 - **Miscellaneous:**
   - **Input:** launch combos, swipe to open, Hold C to Open (Switch 2), Home Shortcut, stick navigation, button and touch haptics, hold duration
   - **Menu:** user guide, Inline Packages, Root Package First, Page Swap, Single Page, show hidden, show delete, show unsupported overlays, right side mode
-  - **Features:** opaque screenshots (Switch), NTP sync for downloads, Master Volume (both, handheld or docked)
+  - **Features:** opaque screenshots (Switch 1), NTP sync for downloads, Master Volume (both, handheld or docked)
 
 Overlays and packages can each get their own launch combo in their settings menu (`Y`).
 
@@ -243,11 +242,11 @@ For real packages to learn from, see the [`examples/`](https://github.com/ppkant
 
 ## File Layout
 
-`atmosphere/` is for Switch and `kaihen/` for Switch 2. The rest is the same on both.
+`atmosphere/` is for Switch 1 and `kaihen/` for Switch 2. The rest is the same on both.
 
 ```
 sdmc:/
-├── atmosphere/                         ← Switch
+├── atmosphere/                         ← Switch 1
 │   ├── contents/
 │   │   ├── 420000000007E51A/           ← nx-ovlloader sysmodule
 │   │   │   ├── exefs.nsp
@@ -284,7 +283,7 @@ sdmc:/
 │               └── info.json           ← HB App Store info (if installed from the store)
 └── config/
     ├── nx-ovlloader/
-    │   ├── heap_size.bin               ← overlay memory (Switch: 4 / 6 / 8 / 10 MB; Switch 2: 32 to 64 MB)
+    │   ├── heap_size.bin               ← overlay memory (Switch 1: 4 / 6 / 8 / 10 MB; Switch 2: 32 to 64 MB)
     │   └── exit_flag.bin               ← exit request (deleted after use)
     ├── tesla/
     │   └── config.ini                  ← key combo copy for Tesla
@@ -316,7 +315,7 @@ sdmc:/
         ├── notifications/
         │   └── *.notify                ← notifications waiting to be shown
         ├── payloads/
-        │   └── ultrahand_updater.bin   ← payload used for AMS updates (Switch)
+        │   └── ultrahand_updater.bin   ← payload used for AMS updates (Switch 1)
         ├── sounds/                     ← current sound pack (WAV files used at runtime)
         │   └── *.wav
         ├── .sounds/                    ← sound packs to pick from
@@ -355,7 +354,7 @@ cd Ultrahand-Overlay
 
 ```sh
 export DEVKITPRO=/opt/devkitpro
-make            # or make nx: Switch
+make            # or make nx: Switch 1
 make ounce      # Switch 2
 ```
 
