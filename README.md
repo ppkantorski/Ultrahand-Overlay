@@ -15,12 +15,6 @@
 
 It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fork of [libtesla](https://github.com/WerWolv/libtesla), and replaces Tesla Menu directly. On Switch, existing Tesla overlays (`.ovl`) work as they are.
 
-| | Runs on | Loaded by |
-|---|---|---|
-| **Switch** | [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere), HOS 16.0.0+ | the [nx-ovlloader](https://github.com/ppkantorski/nx-ovlloader) sysmodule |
-| **Switch 2** | [kaiHEN](https://github.com/ouncebrew/kaihen) | the [nx-ovlloader](https://github.com/ppkantorski/nx-ovlloader) kaiHEN plugin |
-
-Both consoles share one release, with their own downloads. See [Switch 2](#switch-2) for what is different there.
 
 ---
 
