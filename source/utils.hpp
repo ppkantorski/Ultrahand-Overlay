@@ -916,8 +916,8 @@ const char* getStorageInfo(const std::string& storageType) {
 #ifdef __SWITCH2__
 // Switch 2 memory (every console: 12 GB LPDDR5X, 2 x 6 GB of SK hynix, Samsung or Micron). spl's
 // DRAM ID is 0 there, so the vendor (and with it the model) is inferred from the top memory (EMC) clock the system offers,
-// which follows the chips' rating: 3200 MHz Samsung, 3750 MHz Micron (LPDDR5X-7500), 4200 MHz
-// SK hynix. The data rate is twice that clock (two transfers per cycle).
+// which follows the chips' rating: 3200 MHz Samsung, 3750 MHz Micron (LPDDR5X-7500), 4266 MHz
+// SK hynix (LPDDR5X-8533). The data rate is twice that clock (two transfers per cycle).
 //
 // Read once per launch, when the device info page or a {memory_vendor} placeholder first needs it:
 // clkrst is opened, asked, and closed at once (nothing held; on Switch 2 every lookup goes through
@@ -948,7 +948,8 @@ static void readSwitch2MemoryInfo() {
 
     if (topHz) {
         const u32 mhz = (topHz + 500000u) / 1000000u;
-        memorySize = "12 GB LPDDR5X " + ult::to_string(2u * mhz) + " Mbps";
+        // (LPDDR5X-8533's clock is 4266.5 MHz)
+        memorySize = "12 GB LPDDR5X " + ult::to_string(mhz == 4266u || mhz == 4267u ? 8533u : 2u * mhz) + " Mbps";
         // Within 25 MHz of a known top clock (the vendor names as Switch 1's list spells them).
         // Each vendor has one 6 GB LPDDR5X part on Switch 2 (switchbrew's Switch 2 hardware page;
         // Micron's WT:B revision as iFixit's chip ID shows it), so the model follows the vendor.
@@ -956,6 +957,7 @@ static void readSwitch2MemoryInfo() {
             { 3200, "Samsung", "K3KL2L20DM-JGCT"          },
             { 3750, "Micron",  "MT62F768M64D4EK-026 WT:B" },
             { 4200, "Hynix",   "H58GE6AK8BX107"           },
+            { 4266, "Hynix",   "H58GE6AK8BX107"           },
         };
         for (const auto& t : kTops)
             if (mhz + 25u >= t.mhz && mhz <= t.mhz + 25u) {
@@ -1443,8 +1445,7 @@ std::string getFirstSectionText(const std::vector<std::vector<std::string>>& tab
     std::string listFileSourcePath;
     std::string hexPath, iniPath, listString, listPath, jsonString, jsonPath;
     
-    bool inEristaSection = false;
-    bool inMarikoSection = false;
+    bool inSystemBlock = false, systemBlockMatches = false;   // (erista: / mariko: / nx: / ounce:)
     std::vector<std::string> lines;
     
     std::vector<std::string> cmd;
@@ -1457,19 +1458,13 @@ std::string getFirstSectionText(const std::vector<std::vector<std::string>>& tab
 
         const std::string& commandName = cmd[0];
 
-        if (commandName == "erista:") {
-            inEristaSection = true;
-            inMarikoSection = false;
-            continue;
-        } else if (commandName == "mariko:") {
-            inEristaSection = false;
-            inMarikoSection = true;
+        if (const int marker = systemBlockMarker(commandName); marker >= 0) {
+            inSystemBlock = true;
+            systemBlockMatches = marker;
             continue;
         }
 
-        if ((inEristaSection && !inMarikoSection && usingErista) ||
-            (!inEristaSection && inMarikoSection && usingMariko) ||
-            (!inEristaSection && !inMarikoSection)) {
+        if (!inSystemBlock || systemBlockMatches) {
 
             // Apply placeholder replacements if necessary
             applyPlaceholderReplacements(cmd, hexPath, iniPath, listString, listPath, jsonString, jsonPath, packagePath);
@@ -1654,24 +1649,19 @@ static bool buildTableDrawerLines(
 
         std::string listFileSourcePath;
         std::string hexPath, iniPath, listString, listPath, jsonString, jsonPath;
-        bool inErista = false, inMariko = false;
+        bool inSystemBlock = false, systemBlockMatches = false;
 
         for (const auto& cmds : tableData) {
             if (cmds.empty()) continue;
             const auto& name = cmds[0];
 
-            if (name == "erista:") {
-                inErista = true;
-                inMariko = false;
-                continue;
-            }
-            if (name == "mariko:") {
-                inErista = false;
-                inMariko = true;
+            if (const int marker = systemBlockMarker(name); marker >= 0) {
+                inSystemBlock = true;
+                systemBlockMatches = marker;
                 continue;
             }
 
-            if ((inErista && usingErista) || (inMariko && usingMariko) || (!inErista && !inMariko)) {
+            if (!inSystemBlock || systemBlockMatches) {
                 auto cmd = cmds;
 
                 if (applyPlaceholderReplacements(
@@ -2858,8 +2848,7 @@ inline void expandSourcePlaceholders(std::string& arg, const std::string& entry,
 std::vector<std::vector<std::string>> getSourceReplacement(const std::vector<std::vector<std::string>>& commands,
     const std::string& entry, size_t entryIndex, const std::string& packagePath = {}) {
 
-    bool inEristaSection = false;
-    bool inMarikoSection = false;
+    bool inSystemBlock = false, systemBlockMatches = false;   // (erista: / mariko: / nx: / ounce:)
 
     std::vector<std::vector<std::string>> modifiedCommands;
     std::string listString, listPath, jsonString, jsonPath, iniPath, iniFilePath;
@@ -2897,19 +2886,13 @@ std::vector<std::vector<std::string>> getSourceReplacement(const std::vector<std
             isDownloadCommand.store(true, std::memory_order_release);
         }
 
-        if (stringToLowercase(commandName) == "erista:") {
-            inEristaSection = true;
-            inMarikoSection = false;
-            continue;
-        } else if (stringToLowercase(commandName) == "mariko:") {
-            inEristaSection = false;
-            inMarikoSection = true;
+        if (const int marker = systemBlockMarker(commandName); marker >= 0) {
+            inSystemBlock = true;
+            systemBlockMatches = marker;
             continue;
         }
 
-        if ((inEristaSection && usingErista) ||
-            (inMarikoSection && usingMariko) ||
-            (!inEristaSection && !inMarikoSection))
+        if (!inSystemBlock || systemBlockMatches)
         {
             // Update source paths/values from this command before processing args.
             // Done unconditionally (no .empty() guard) so sources can be redefined mid-section.
@@ -4156,7 +4139,7 @@ inline bool moduleIsActive(u64 programId);
  *
  * This function iterates over a list of commands, where each command is a vector of strings,
  * and applies the `applyPlaceholderReplacements` function to handle the placeholders.
- * It also handles control flow commands like "erista:" and "mariko:".
+ * It also handles system blocks ("erista:", "mariko:", "nx:" and "ounce:").
  * Optimized for minimal memory usage with in-place compaction.
  *
  * @param commands A list of commands, where each command is represented as a vector of strings.
@@ -4169,8 +4152,7 @@ bool applyPlaceholderReplacementsToCommands(std::vector<std::vector<std::string>
                                            const std::string& selectedCommand = {}) {
     
     std::string listString, listPath, jsonString, jsonPath, hexPath, iniPath;
-    bool inEristaSection = false;
-    bool inMarikoSection = false;
+    bool inSystemBlock = false, systemBlockMatches = false;   // (erista: / mariko: / nx: / ounce:)
     
     // Two-pointer technique: readIndex reads all commands, writeIndex writes kept commands
     size_t writeIndex = 0;
@@ -4187,14 +4169,9 @@ bool applyPlaceholderReplacementsToCommands(std::vector<std::vector<std::string>
         const std::string_view commandName = cmd[0];
 
         // Handle control flow commands
-        if (commandName == "erista:") {
-            inEristaSection = true;
-            inMarikoSection = false;
-            cmd = {};
-            continue; // Don't keep this command
-        } else if (commandName == "mariko:") {
-            inEristaSection = false;
-            inMarikoSection = true;
+        if (const int marker = systemBlockMarker(cmd[0]); marker >= 0) {
+            inSystemBlock = true;
+            systemBlockMatches = marker;
             cmd = {};
             continue; // Don't keep this command
         } else if ((!commandName.empty() && commandName.front() == ';') ||
@@ -4205,7 +4182,7 @@ bool applyPlaceholderReplacementsToCommands(std::vector<std::vector<std::string>
         }
 
         // Skip commands not relevant to current hardware
-        if ((inEristaSection && !usingErista) || (inMarikoSection && !usingMariko)) {
+        if (inSystemBlock && !systemBlockMatches) {
             cmd = {};
             continue; // Don't keep this command
         }
@@ -4393,8 +4370,7 @@ bool interpretAndExecuteCommands(std::vector<std::vector<std::string>>&& command
     }
 
     // Initialize state variables
-    bool inEristaSection = false;
-    bool inMarikoSection = false;
+    bool inSystemBlock = false, systemBlockMatches = false;   // (erista: / mariko: / nx: / ounce:)
     bool inTrySection = false;
     
     // String buffers for command processing
@@ -4450,17 +4426,9 @@ bool interpretAndExecuteCommands(std::vector<std::vector<std::string>>&& command
             continue;
         }
         
-        if (commandName == "erista:") {
-            inEristaSection = true;
-            inMarikoSection = false;
-            // Clear and continue
-            cmd = {};
-            continue;
-        }
-        
-        if (commandName == "mariko:") {
-            inEristaSection = false;
-            inMarikoSection = true;
+        if (const int marker = systemBlockMarker(cmd[0]); marker >= 0) {
+            inSystemBlock = true;
+            systemBlockMatches = marker;
             // Clear and continue
             cmd = {};
             continue;
@@ -4472,13 +4440,8 @@ bool interpretAndExecuteCommands(std::vector<std::vector<std::string>>&& command
             continue;
         }
 
-        // Determine if command should execute based on platform sections
-        const bool shouldExecute = 
-            (inEristaSection && !inMarikoSection && usingErista) ||
-            (!inEristaSection && inMarikoSection && usingMariko) ||
-            (!inEristaSection && !inMarikoSection);
-
-        if (!shouldExecute) {
+        // Skip commands of another console's block
+        if (inSystemBlock && !systemBlockMatches) {
             cmd = {};
             continue;
         }
@@ -6710,7 +6673,7 @@ inline std::string resolveMenuValue(const std::string& expr,
         const auto& c = sectionCommands[i];
         if (c.empty()) continue;
         const std::string& n = c[0];
-        if (n == "erista:" || n == "mariko:" ||
+        if (systemBlockMarker(n) >= 0 ||
             (c.size() >= 2 && (n == LIST_STR || n == LIST_FILE_STR || n == JSON_STR ||
                                n == JSON_FILE_STR || n == INI_FILE_STR || n == HEX_FILE_STR)))
             cmds.push_back(c);
@@ -6721,7 +6684,7 @@ inline std::string resolveMenuValue(const std::string& expr,
             replaceGeneralPlaceholders(arg);
     applyPlaceholderReplacementsToCommands(cmds, packagePath);
     // Every line taken above is used up there (and left out), so only the value line can be
-    // left: none when it was under the other model's erista: / mariko:
+    // left: none when it was under another console's block (erista:, nx: ...)
     if (cmds.empty() || cmds.back().size() < 2) return {};
     std::string out = std::move(cmds.back()[1]);
     removeQuotes(out);
