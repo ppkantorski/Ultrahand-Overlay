@@ -38,7 +38,7 @@ It is built on [libultrahand](https://github.com/ppkantorski/libultrahand), a fo
 - Translate overlay and package names with a `lang` folder next to them
 - Themes and sound packs, with theme settings for the logo, text border, lines, selection highlight, versions and label colors
 - Wallpapers: still `.rgba` and `.png` or animated `.uaw`, each with its own exposure, brightness, highlights, shadows, contrast, black point, saturation, vibrance, warmth, tint and transparency
-    - [Wallpaper Designer](https://ppkantorski.github.io/Ultrahand-Wallpaper/) in the browser: crop, adjust and export `.rgba` wallpapers (448×720) ready to copy over
+    - [Wallpaper Designer](https://ppkantorski.github.io/Ultrahand-Wallpaper/) in the browser: crop, adjust and export `.rgba`, `.png` or animated `.uaw` wallpapers ready to copy over (448×720; click **Frame 448 × 720** under the preview for 672×1080 on Switch 2)
 - Frosted Glass: a blurred live view of the game behind the menu instead of a flat background, with blur, darkness and color settings (on Switch 1, with a 6 MB or larger heap)
 - Full color wallpapers and glass (on Switch 1, with a 10 MB heap; 4-bit color below that)
 - Notifications: packages and other sysmodules or apps can send messages to the overlay with JSON `.notify` files, with an optional Switch 2 style
