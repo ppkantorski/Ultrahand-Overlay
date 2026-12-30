@@ -319,6 +319,37 @@ static bool rootPackageHasSections() {
     return s_has;
 }
 
+// Writes the starter root package (switch/.packages/package.ini: the Controls) when there is none.
+// Called at startup (initServices) so the file exists before createUI() decides whether there is
+// a packages page: that decision is made from the root package having sections, and the page
+// that used to write this file is never built without them (a first launch showed one page and
+// no way to reach the Packages page, where Settings and the wallpaper adjustments live).
+// Only written when there is no package.ini; updating removes one left exactly as a release from
+// 2.1.0 to 2.6.5 wrote it (update.ini, by its CRC32), so this replaces it. Names with icons in
+// front ("\uE040  Shutdown") are still translated: applyLangReplacements matches past them.
+static void writeDefaultRootPackage() {
+    if (isFile(PACKAGE_PATH + PACKAGE_FILENAME)) return;
+    createDirectory(PACKAGE_PATH);
+    FILE* packageFileOut = fopen((PACKAGE_PATH + PACKAGE_FILENAME).c_str(), "w");
+    if (!packageFileOut) return;
+    constexpr const char packageContent[] =
+        "[Controls]\n[  Sleep Mode]\nhibernate\nexit\n\n"
+        "[  Shutdown - ]\n;hold=true\nshutdown\n\n"
+#ifdef __SWITCH2__   // no hekate or payloads on Switch 2: only a plain reboot
+        "[  Reboot]\nreboot\n\n"
+#else
+        "[*  Reboot To]\n[*Boot Entry]\nini_file_source /bootloader/hekate_ipl.ini\nfilter config\nreboot boot '{ini_file_source(*)}'\n"
+        "[*INI Entry]\nini_file_source /bootloader/ini/*.ini\nfilter config\nreboot ini '{ini_file_source(*)}'\n"
+        "[gap]\n;mode=table\n;background=false\n;gap=20\n"
+        "[∵  hekate]\nreboot HEKATE\n[  hekate UMS]\nreboot UMS\n[  Reboot]\nreboot\n\n"
+#endif
+        "[Controls]\n[Brightness]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={BRIGHTNESS}\n;show_label=false\n;on_every_tick=true\n;value={backlight}\nbacklight {value}\n\n"
+        "[Volume]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={VOLUME}\n;show_label=false\n;on_every_tick=true\n;value={volume}\nvolume {value}\n\n"
+        "[Airplane Mode]\n;mode=toggle\n;toggle_state_condition=matching_val {airplane_state} on\non:\nairplane on\noff:\nairplane off\n";
+    fwrite(packageContent, sizeof(packageContent) - 1, 1, packageFileOut);
+    fclose(packageFileOut);
+}
+
 // The packages list shows something: a package that isn't hidden, or with hidden ones shown, the
 // Hidden tab (packages.ini is read only with Show Hidden off)
 static bool packagesListed() {
@@ -9032,30 +9063,7 @@ public:
     bool createPackagesMenu(tsl::elm::List* list) {
         if (!isFile(PACKAGE_PATH + PACKAGE_FILENAME)) {
             deleteFileOrDirectory(PACKAGE_PATH + CONFIG_FILENAME);
-
-            FILE* packageFileOut = fopen((PACKAGE_PATH + PACKAGE_FILENAME).c_str(), "w");
-            if (packageFileOut) {
-                // Names with icons in front ("\uE040  Shutdown") are still translated: applyLangReplacements
-                // matches past them. Only written when there is no package.ini; updating removes one left
-                // exactly as a release from 2.1.0 to 2.6.5 wrote it (update.ini, by its CRC32), so this
-                // replaces it.
-                constexpr const char packageContent[] =
-                    "[Controls]\n[  Sleep Mode]\nhibernate\nexit\n\n"
-                    "[  Shutdown - ]\n;hold=true\nshutdown\n\n"
-#ifdef __SWITCH2__   // no hekate or payloads on Switch 2: only a plain reboot
-                    "[  Reboot]\nreboot\n\n"
-#else
-                    "[*  Reboot To]\n[*Boot Entry]\nini_file_source /bootloader/hekate_ipl.ini\nfilter config\nreboot boot '{ini_file_source(*)}'\n"
-                    "[*INI Entry]\nini_file_source /bootloader/ini/*.ini\nfilter config\nreboot ini '{ini_file_source(*)}'\n"
-                    "[gap]\n;mode=table\n;background=false\n;gap=20\n"
-                    "[∵  hekate]\nreboot HEKATE\n[  hekate UMS]\nreboot UMS\n[  Reboot]\nreboot\n\n"
-#endif
-                    "[Controls]\n[Brightness]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={BRIGHTNESS}\n;show_label=false\n;on_every_tick=true\n;value={backlight}\nbacklight {value}\n\n"
-                    "[Volume]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={VOLUME}\n;show_label=false\n;on_every_tick=true\n;value={volume}\nvolume {value}\n\n"
-                    "[Airplane Mode]\n;mode=toggle\n;toggle_state_condition=matching_val {airplane_state} on\non:\nairplane on\noff:\nairplane off\n";
-                fwrite(packageContent, sizeof(packageContent) - 1, 1, packageFileOut);
-                fclose(packageFileOut);
-            }
+            writeDefaultRootPackage();
         }
 
         if (triggerBootCommands) {
@@ -10147,6 +10155,10 @@ public:
      */
     virtual void initServices() override {
         tsl::overrideBackButton = true; // for properly overriding the always go back functionality of KEY_B
+
+        // The starter root package first: the on-boot commands below are read from it, and
+        // createUI() decides whether there is a Packages page from it having sections.
+        writeDefaultRootPackage();
 
         // read commands from root package's boot_package.ini
         if (firstBoot) {
