@@ -5228,8 +5228,11 @@ bool moduleExists(u64 programId) {
 // Returns true when the module is currently running (has an active process ID).
 inline bool moduleIsActive(u64 programId) {
     if (programId == 0) return false;
+    if (R_FAILED(pmdmntInitialize())) return false;   // (Switch 2: not kept open while hidden)
     u64 pid = 0;
-    return R_SUCCEEDED(pmdmntGetProcessId(&pid, programId)) && pid != 0;
+    const bool active = R_SUCCEEDED(pmdmntGetProcessId(&pid, programId)) && pid != 0;
+    pmdmntExit();
+    return active;
 }
 
 // ipcPollExit — poll pmdmnt every 50 ms for up to 200 ms waiting for a
@@ -5238,15 +5241,16 @@ inline bool moduleIsActive(u64 programId) {
 static inline bool ipcPollExit(u64 programId) {
     constexpr u64 kInterval = 50'000'000ULL;
     constexpr u64 kTimeout  = 200'000'000ULL;
-    u64 elapsed = 0;
-    while (elapsed < kTimeout) {
+    if (R_FAILED(pmdmntInitialize())) return false;
+    bool gone = false;
+    for (u64 elapsed = 0; elapsed < kTimeout; elapsed += kInterval) {
         u64 pid = 0;
-        if (R_FAILED(pmdmntGetProcessId(&pid, programId)) || pid == 0)
-            return true;
+        gone = R_FAILED(pmdmntGetProcessId(&pid, programId)) || pid == 0;
+        if (gone) break;
         svcSleepThread(kInterval);
-        elapsed += kInterval;
     }
-    return false;
+    pmdmntExit();
+    return gone;
 }
 
 // ---------------------------------------------------------------------------
