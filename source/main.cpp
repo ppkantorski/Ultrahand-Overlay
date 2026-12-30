@@ -1254,17 +1254,6 @@ private:
                 size_t removed = 0;
                 for (const char* key : {"switch2_style", "page_recall", "launch_recall"})
                     removed += keys.erase(key);
-            #ifdef __SWITCH2__
-                // (test builds before 2.7.0)
-                for (const char* key : {"ounce_rotation", "ounce_resolution", "ounce_touch_space",
-                                        "ounce_handheld_square", "ounce_hid_probe"})
-                    removed += keys.erase(key);
-                if (const auto memoryIt = ini.find(MEMORY_STR); memoryIt != ini.end()) {
-                    removed += memoryIt->second.erase("custom_overlay_memory_MB");   // (Switch 1's slider)
-                    if (memoryIt->second.empty())
-                        ini.erase(memoryIt);
-                }
-            #endif
                 if (removed)
                     saveIniFileData(ULTRAHAND_CONFIG_INI_PATH, ini);
             }
@@ -1472,11 +1461,9 @@ private:
                 #if defined(__SWITCH2__)
                     // (kaiHEN's plugin: getLoaderVersion() is the running one, read once; the
                     // header of /kaihen/plugins/nx-ovlloader/nx-ovlloader.nso, read again, the one now on
-                    // the SD card; up to 2.0.4 the plugin was "ovll")
+                    // the SD card)
                     const std::string versionBefore = getLoaderVersion();
-                    std::string versionAfter = cleanVersionLabel(ult::module::version("nx-ovlloader", "nx-ovlloader"));
-                    if (versionAfter.empty())
-                        versionAfter = cleanVersionLabel(ult::module::version("ovll", "nx-ovlloader"));
+                    const std::string versionAfter  = cleanVersionLabel(ult::module::version("nx-ovlloader", "nx-ovlloader"));
                 #else
                     const std::string versionBefore = cleanVersionLabel(loaderInfo);
                     const std::string versionAfter  = cleanVersionLabel(extractVersionFromBinary("/atmosphere/contents/420000000007E51A/exefs.nsp"));
@@ -1504,11 +1491,8 @@ private:
             const std::string dlSounds = DOWNLOADS_PATH + "sounds/";
         #if defined(__SWITCH2__)
             // nx-ovlloader is kaiHEN's nx-ovlloader plugin (its folder holds the .nso and its flags).
-            // Up to 2.0.4 it was "ovll": with only that one installed, NO_LOADER_UPDATES keeps it,
-            // and the new one the update brings is taken out again (addRestore).
             const std::string dlLoader = DOWNLOADS_PATH + "nx-ovlloader/";
-            const bool oldLoaderOnly = !isDirectory("/kaihen/plugins/nx-ovlloader/") && isDirectory("/kaihen/plugins/ovll/");
-            const char* const atmLoader = oldLoaderOnly ? "/kaihen/plugins/ovll/" : "/kaihen/plugins/nx-ovlloader/";
+            constexpr const char* atmLoader = "/kaihen/plugins/nx-ovlloader/";
         #else
             const std::string dlLoader = DOWNLOADS_PATH + "420000000007E51A/";
             constexpr const char* atmLoader = "/atmosphere/contents/420000000007E51A/";
@@ -1535,10 +1519,6 @@ private:
                 cmds.push_back({"mv", dlSounds, LOADED_SOUNDS_PATH});
                 if (disableLoaderUpdate)
                     cmds.push_back({"mv", dlLoader, atmLoader});
-            #if defined(__SWITCH2__)
-                if (disableLoaderUpdate && oldLoaderOnly)
-                    cmds.push_back({"delete", "/kaihen/plugins/nx-ovlloader/"});
-            #endif
                 if (!latestVersion.empty())
                     cmds.push_back({"set-json-val", HB_APPSTORE_JSON, "version", latestVersion});
 

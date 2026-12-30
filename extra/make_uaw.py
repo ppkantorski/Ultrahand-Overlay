@@ -26,6 +26,7 @@ WEBM) become black: .uaw pixels are opaque.
 
     python3 make_uaw.py input.mp4 [output.uaw] [--anchor A] [--offset-x X] [--offset-y Y]
                                                [--start S] [--duration D] [--fps N] [--quality Q]
+                                               [--size 672x1080]
 
 A 448x720 window of the video is used pixel for pixel (no scaling). --anchor places it:
 center (default), top, bottom, left, right, or a pair such as bottom-left / top-right.
@@ -33,13 +34,17 @@ center (default), top, bottom, left, right, or a pair such as bottom-left / top-
 the video. A video smaller than 448x720 is placed on black the same way.
 --start / --duration (seconds) take only part of the video, e.g. to cut a still intro
 that would otherwise pause every loop.
-A .uaw input is already 448x720: --anchor / --offset-x / --offset-y do nothing for it
+A .uaw input keeps its own size: --anchor / --offset-x / --offset-y do nothing for it
 (to re-frame one, use the wallpaper designer). uaw_decode.py must sit next to this script.
 Requires ffmpeg and numpy.
 
+--size 672x1080 makes a Switch 2 HiDPI wallpaper instead (a 672x1080 window, same rules),
+drawn pixel for pixel with HiDPI on. It plays only with HiDPI on (overlays without HiDPI
+show no wallpaper for it).
+
 .uaw format (little-endian), version 1
   header, 32 bytes:
-    char[4] "UAW1"; u16 width (448); u16 height (720); u16 fpsNum; u16 fpsDen;
+    char[4] "UAW1"; u16 width (448, or 672); u16 height (720, or 1080); u16 fpsNum; u16 fpsDen;
     u32 frameCount; u32 maxRecordBytes; u32 firstFrameOffset (32); u8 reserved[8]
   frame records, frameCount of them, each:
     u32 payloadBytes, then the payload:
@@ -65,6 +70,14 @@ import numpy as np
 W, H = 448, 720
 BW, BH = W // 4, H // 4
 NBLK = BW * BH
+SIZES = ((448, 720), (672, 1080))      # the overlay's frame; 672x1080: Switch 2 HiDPI
+
+def set_size(w, h):
+    """Picture size for this run (also called in each worker process)."""
+    global W, H, BW, BH, NBLK
+    W, H = w, h
+    BW, BH = W // 4, H // 4
+    NBLK = BW * BH
 
 def is_uaw(path):
     with open(path, 'rb') as fh: return fh.read(4) == b'UAW1'
@@ -109,7 +122,7 @@ def probe(path):
     return int(info['width']), int(info['height']), num, den
 
 def uaw_frames(path, fps, limit=0, start=0.0, duration=0.0):
-    """Frames of an existing .uaw (already 448x720), optionally cut and re-timed."""
+    """Frames of an existing .uaw (its own size, see main), optionally cut and re-timed."""
     try:
         from uaw_decode import frames as decode
     except ImportError:
@@ -141,7 +154,7 @@ def anchor_fractions(anchor):
 def frames(path, fps, limit=0, anchor='center', offx=0, offy=0, start=0.0, duration=0.0):
     if is_uaw(path):
         if anchor != 'center' or offx or offy:
-            print('note: a .uaw is already 448x720; --anchor / --offset-x / --offset-y are ignored', file=sys.stderr)
+            print(f'note: a .uaw is already {W}x{H}; --anchor / --offset-x / --offset-y are ignored', file=sys.stderr)
         yield from uaw_frames(path, fps, limit, start, duration)
         return
     w, h, num, den = probe(path)
@@ -310,7 +323,8 @@ def analysed_frames(src, quality, jobs):
     any encoding is wasted."""
     from concurrent.futures import ProcessPoolExecutor
     from collections import deque
-    ex = ProcessPoolExecutor(max_workers=jobs) if jobs > 1 else None
+    # (the workers start fresh on macOS / Windows: they are given the size)
+    ex = ProcessPoolExecutor(max_workers=jobs, initializer=set_size, initargs=(W, H)) if jobs > 1 else None
     pending = deque(); prev = None; last = (0, 0)
     def out(item):
         c, dx, dy, r = item
@@ -334,7 +348,7 @@ def main():
     ap = argparse.ArgumentParser(description=USAGE, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('input'); ap.add_argument('output', nargs='?')
     ap.add_argument('--anchor', default='center',
-                    help='where the 448x720 window sits: center, top, bottom, left, right, or e.g. bottom-left')
+                    help='where the window sits: center, top, bottom, left, right, or e.g. bottom-left')
     ap.add_argument('--offset-x', type=int, default=0, help='move the window right (+) / left (-) by pixels')
     ap.add_argument('--offset-y', type=int, default=0, help='move the window down (+) / up (-) by pixels')
     ap.add_argument('--start', type=float, default=0.0, help='start this many seconds into the video')
@@ -346,8 +360,21 @@ def main():
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 1,
                     help='worker processes for block encoding (default: all CPU cores)')
     ap.add_argument('--preview', help='also write the decoded result as an .mp4 (side by side with the source)')
+    ap.add_argument('--size', default=None,
+                    help='448x720 (default) or 672x1080 (Switch 2 HiDPI)')
     ap.add_argument('--dump', help=argparse.SUPPRESS)   # raw decoded frames (testing)
     a = ap.parse_args()
+    size = None
+    if a.size:
+        try: size = tuple(int(v) for v in a.size.lower().split('x'))
+        except ValueError: size = None
+        if size not in SIZES: sys.exit(f'--size must be 448x720 or 672x1080, not {a.size}')
+    if is_uaw(a.input):                                 # a .uaw keeps its size
+        w, h, _, _ = probe(a.input)
+        if (w, h) not in SIZES: sys.exit(f'{a.input}: unsupported size {w}x{h}')
+        if size and size != (w, h): sys.exit(f'{a.input} is {w}x{h}; it can\'t be made {size[0]}x{size[1]}')
+        size = (w, h)
+    set_size(*(size or SIZES[0]))
     out = a.output or a.input.rsplit('.', 1)[0] + '.uaw'
     from fractions import Fraction
     _, _, num, den = probe(a.input)

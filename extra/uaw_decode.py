@@ -4,7 +4,8 @@ File: uaw_decode.py
 Author: ppkantorski
 Description:
     This script is a reference decoder for Ultrahand animated wallpapers (.uaw). It writes
-    the decoded frames as raw RGB24 (448x720) to stdout, or with --mp4 OUT as a video.
+    the decoded frames as raw RGB24 (448x720, or 672x1080 for a Switch 2 HiDPI one)
+    to stdout, or with --mp4 OUT as a video.
     It mirrors what the overlay does and is used to check files made by make_uaw.py.
 
     For the latest updates and contributions, visit the project's GitHub repository.
@@ -20,6 +21,7 @@ Copyright (c) 2026 ppkantorski
 import struct, sys
 import numpy as np
 W, H = 448, 720; BW, BH = W // 4, H // 4; NBLK = BW * BH
+SIZES = ((448, 720), (672, 1080))      # 672x1080: Switch 2 HiDPI
 
 def frames(path):
     with open(path, 'rb') as fh: head = fh.read(4)
@@ -28,7 +30,9 @@ def frames(path):
                  f'    python3 make_uaw.py {path}')
     d = open(path, 'rb').read()
     magic, w, h, num, den, n, maxrec, first = struct.unpack('<4sHHHHIII', d[:24])
-    if (w, h) != (W, H): sys.exit(f'{path}: unexpected size {w}x{h}')
+    if (w, h) not in SIZES: sys.exit(f'{path}: unexpected size {w}x{h}')
+    global W, H, BW, BH, NBLK
+    W, H = w, h; BW, BH = W // 4, H // 4; NBLK = BW * BH
     img = np.zeros((H, W, 3), np.uint8); p = first
     for _ in range(n):
         ln = struct.unpack('<I', d[p:p + 4])[0]; r = d[p + 4:p + 4 + ln]; p += 4 + ln
@@ -65,7 +69,7 @@ def frames(path):
 
 if __name__ == '__main__':
     if len(sys.argv) != 2 or sys.argv[1].startswith('-'):
-        sys.exit('usage: python3 uaw_decode.py file.uaw > frames.rgb24   (448x720 RGB24 frames)\n'
+        sys.exit('usage: python3 uaw_decode.py file.uaw > frames.rgb24   (448x720 or 672x1080 RGB24 frames)\n'
                  'To convert a video into a .uaw, use make_uaw.py.')
     out = sys.stdout.buffer
     for f in frames(sys.argv[1]): out.write(f.tobytes())
