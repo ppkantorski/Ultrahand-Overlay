@@ -136,7 +136,7 @@ inline int systemBlockMarker(const std::string& line) {
 }
 
 // Device info globals
-static char amsVersion[12];
+static char amsVersion[12];   // "" on Switch 2 (no Atmosphere): no ;ams_version= check passes
 static char hosVersion[12];
 #ifdef __SWITCH2__
 static char kaihenVersion[24];   // kaiHEN's release (sdmc:/kaihen/system.json), "" if unknown
@@ -979,7 +979,6 @@ void unpackDeviceInfo() {
     } else {
         snprintf(hosVersion, sizeof(hosVersion), "20.x");
     }
-    snprintf(amsVersion, sizeof(amsVersion), "kaiHEN");   // (package ams_version checks)
     readKaihenVersion(kaihenVersion, sizeof(kaihenVersion));
     usingEmunand = false;
     hekateVersion = UNAVAILABLE_SELECTION;
@@ -3517,15 +3516,15 @@ namespace {
         "{ultrahand_version}", "{package_version}",
         "{cpu_speedo}", "{cpu_iddq}", "{gpu_speedo}", "{gpu_iddq}", "{soc_speedo}", "{soc_iddq}",
         "{title_id}", "{build_id}", "{local_ip}", "{airplane_state}",
-        "{volume}", "{master_volume}", "{backlight}"
+        "{volume}", "{master_volume}", "{hen_version}", "{backlight}"
     };
     constexpr size_t kGeneralCount = sizeof(kGeneralKeys) / sizeof(kGeneralKeys[0]);
     enum : size_t { kLocalIp = 18, kAirplaneState = 19 };
     // (generalValue's cases follow this order; the last, {backlight}, is its default)
-    static_assert(kGeneralCount == 23 && kGeneralCount <= 32);
+    static_assert(kGeneralCount == 24 && kGeneralCount <= 32);
     static_assert(std::string_view(kGeneralKeys[kLocalIp]) == "{local_ip}" &&
                   std::string_view(kGeneralKeys[kAirplaneState]) == "{airplane_state}" &&
-                  std::string_view(kGeneralKeys[22]) == "{backlight}");
+                  std::string_view(kGeneralKeys[23]) == "{backlight}");
 
     std::mutex  g_generalMutex;
     std::string g_generalValues[kGeneralCount];
@@ -3548,7 +3547,7 @@ namespace {
             case 2:  value = memoryModel; break;
         #endif
             case 3:  value = is8GBEnabled ? "8" : "4"; break;
-            case 4:  value = amsVersion; break;
+            case 4:  value = amsVersion[0] ? amsVersion : UNAVAILABLE_SELECTION; break;
             case 5:  value = hosVersion; break;
             case 6:  value = hekateVersion; break;
             case 7:  value = ovlloaderVersion; break;
@@ -3571,6 +3570,11 @@ namespace {
                 break;
             case 20: value = getSystemVolumeLevel(); break;
             case 21: value = getMasterVolumeLevel(); break;
+        #ifdef __SWITCH2__
+            case 22: value = kaihenVersion[0] ? kaihenVersion : UNAVAILABLE_SELECTION; break;
+        #else
+            case 22: value = UNAVAILABLE_SELECTION; break;   // (Switch 2 only, as {hekate_version} is Switch 1's)
+        #endif
             default: value = getBacklightLevel(); break;
         }
         g_generalValid |= (1u << index);
