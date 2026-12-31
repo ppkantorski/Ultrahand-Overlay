@@ -1309,7 +1309,7 @@ private:
         }
 
         if (m_holdAction != kHoldExitOverlaySystem) {
-            // Restore Root Pkg deletes the root package.ini. The packages page writes the
+            // Restore Root Pkg deletes the root package.ini. The main menu writes the
             // default one again the next time it is opened.
             if (m_holdAction == kHoldRestoreRootPkg)
                 deleteFileOrDirectory(PACKAGE_PATH + PACKAGE_FILENAME);
@@ -8597,6 +8597,8 @@ public:
     
         menuMode = !hiddenMenuMode.empty() ? hiddenMenuMode : currentMenu;
 
+        createRootPackage();   // before the check below, which hides the packages page without it
+
         // The main lists: one page also when the packages page would have nothing on it (an empty
         // root package, and inline or no package listed), and that page isn't shown
         singlePage = useSinglePage;
@@ -9029,7 +9031,8 @@ public:
         return noClickableItems;
     }
     
-    bool createPackagesMenu(tsl::elm::List* list) {
+    // Writes the default root package when there is no package.ini (an empty one is left as it is)
+    void createRootPackage() {
         if (!isFile(PACKAGE_PATH + PACKAGE_FILENAME)) {
             deleteFileOrDirectory(PACKAGE_PATH + CONFIG_FILENAME);
 
@@ -9057,7 +9060,9 @@ public:
                 fclose(packageFileOut);
             }
         }
+    }
 
+    bool createPackagesMenu(tsl::elm::List* list) {
         if (triggerBootCommands) {
             // Load and execute "initial_boot" commands if they exist
             executeIniCommands(PACKAGE_PATH + BOOT_PACKAGE_FILENAME, "boot");
