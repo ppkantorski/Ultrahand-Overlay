@@ -131,7 +131,7 @@ See [libultrahand](https://github.com/ppkantorski/libultrahand) for the full doc
 
 1. Set up [kaiHEN](https://github.com/ouncebrew/kaihen) on your console. **(v1.0.0 or greater is required)**
 2. Download the latest [`sdout-ounce.zip`](https://github.com/ppkantorski/Ultrahand-Overlay/releases/latest/download/sdout-ounce.zip) and extract it to the root of your SD card. It has the nx-ovlloader plugin, `ovlmenu.ovl`, language files, themes, sound packs and the folders they go in.
-3. Restart the console and start kaiHEN, then open Ultrahand with `ZL+ZR+DDOWN`, or by holding the `C` button for half a second.
+3. Boot into kaiHEN, then open Ultrahand with `ZL+ZR+DDOWN`, or by holding the `C` button for half a second.
 
 Get Switch 2 builds only from the [Releases](https://github.com/ppkantorski/Ultrahand-Overlay/releases) page. Early test builds have been shared elsewhere; they are out of date and aren't supported.
 
