@@ -37,6 +37,7 @@
 using namespace ult;
 
 static std::atomic<bool> abortCommand(false);
+static std::atomic<bool> commandsCancelled(false);   // the user cancelled the commands (see runPowerOffCommands)
 static std::atomic<bool> triggerExit(false);
 
 std::atomic<bool> exitingUltrahand{false};
@@ -4394,6 +4395,7 @@ bool interpretAndExecuteCommands(std::vector<std::vector<std::string>>&& command
     for (size_t i = 0; i < commands.size(); ++i) {
         // Check for abort signal
         if (abortCommand.exchange(false, std::memory_order_acq_rel)) {
+            commandsCancelled.store(true, std::memory_order_release);
             commandSuccess.store(false, std::memory_order_release);
             commands = {};
             #if USING_LOGGING_DIRECTIVE
@@ -5192,6 +5194,23 @@ void executeIniCommands(const std::string &iniPath, const std::string &section, 
             resetPercentages();
         }
     }
+}
+
+// The root package's own commands for a console reboot or power off (exit_package.ini [on-reboot],
+// [on-shutdown]), before the SD card goes quiet. Not for a reboot or shutdown inside them, and a
+// failure in them doesn't stop it or count as its own. False: the user cancelled them, so the
+// console stays on and the command fails.
+[[gnu::noinline]] static bool runPowerOffCommands(const char* section) {
+    static std::atomic<bool> running{false};
+    if (running.exchange(true, std::memory_order_acq_rel)) return true;
+    commandsCancelled.store(false, std::memory_order_release);
+    const bool succeeded = commandSuccess.load(std::memory_order_acquire);
+    executeIniCommands(PACKAGE_PATH + EXIT_PACKAGE_FILENAME, section);
+    // (cancelled in the last one: not seen by their loop)
+    const bool cancelled = commandsCancelled.load(std::memory_order_acquire) || abortCommand.load(std::memory_order_acquire);
+    setCommandResult(succeeded && !cancelled);
+    running.store(false, std::memory_order_release);
+    return !cancelled;
 }
 
 // ---------------------------------------------------------------------------
@@ -6111,6 +6130,7 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                     }
                 }
 
+                if (!runPowerOffCommands("on-reboot")) return;
                 quietForPowerOff();
 
             #if !defined(__SWITCH2__)
@@ -6250,6 +6270,7 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
                         powerOffAllControllers();
                     }
                 } else {
+                    if (!runPowerOffCommands("on-shutdown")) return;
                     quietForPowerOff();
                     (void)requestSystemPowerOff(false);
                 }
@@ -6710,11 +6731,13 @@ struct InterpreterWorkData {
     std::vector<std::vector<std::string>> commands;
     std::string packagePath;
     std::string selectedCommand;
+    bool quiet;
     
     InterpreterWorkData(std::vector<std::vector<std::string>>&& cmds, 
                        const std::string& path, 
-                       const std::string& selected)
-        : commands(std::move(cmds)), packagePath(path), selectedCommand(selected) {}
+                       const std::string& selected,
+                       bool isQuiet)
+        : commands(std::move(cmds)), packagePath(path), selectedCommand(selected), quiet(isQuiet) {}
 };
 
 inline void clearInterpreterFlags(bool state = false) {
@@ -6730,8 +6753,10 @@ void backgroundInterpreter(void* workPtr) {
     // Get work data directly - no queue needed
     auto workData = static_cast<InterpreterWorkData*>(workPtr);
     
-    // Check for exit signal before starting work
-    if (interpreterThreadExit.load(std::memory_order_acquire)) {
+    const bool quiet = workData->quiet;
+    
+    // Check for exit signal before starting work (the exit commands run even so)
+    if (!quiet && interpreterThreadExit.load(std::memory_order_acquire)) {
         delete workData;
         return;
     }
@@ -6763,7 +6788,7 @@ void backgroundInterpreter(void* workPtr) {
     // Clean up work data
     delete workData;
     
-    if (ult::isHidden.load(std::memory_order_acquire)) {
+    if (!quiet && ult::isHidden.load(std::memory_order_acquire)) {
         if (tsl::notification && ult::useNotifications) {
             if (commandSuccess.load(std::memory_order_acquire))
                 tsl::notification->showNow(NOTIFY_HEADER + TASK_IS_COMPLETE);
@@ -6831,9 +6856,12 @@ int getInterpreterStackSize(const std::string& packagePath = {}) {
 
 
 // Combined function - creates thread with work data directly
-void executeInterpreterCommands(std::vector<std::vector<std::string>>&& commands, 
+// quiet: the root package's exit commands (no sounds, no notification when done).
+// Returns whether the commands were started.
+bool executeInterpreterCommands(std::vector<std::vector<std::string>>&& commands, 
                                const std::string& packagePath = {}, 
-                               const std::string& selectedCommand = {}) {
+                               const std::string& selectedCommand = {},
+                               bool quiet = false) {
     
     // Wait for the existing thread to finish
     threadWaitForExit(&interpreterThread);
@@ -6841,10 +6869,10 @@ void executeInterpreterCommands(std::vector<std::vector<std::string>>&& commands
 
     // Early exit if no commands
     if (commands.empty()) {
-        return;
+        return false;
     }
 
-    if (ult::useSoundEffects) {
+    if (!quiet && ult::useSoundEffects) {
         if (triggerEnterSound.exchange(false)) {
             ult::Audio::playEnterSound();
         } else if (triggerOnSound.exchange(false)) {
@@ -6863,7 +6891,7 @@ void executeInterpreterCommands(std::vector<std::vector<std::string>>&& commands
     interpreterThreadExit.store(false, std::memory_order_release);
     
     // Create work data (will be cleaned up by the thread)
-    auto workData = new InterpreterWorkData(std::move(commands), packagePath, selectedCommand);
+    auto workData = new InterpreterWorkData(std::move(commands), packagePath, selectedCommand, quiet);
     
     // Create and start thread directly with work data
     const int result = pluginThreadCreate(&interpreterThread, backgroundInterpreter, workData, nullptr, stackSize, 0x2B);
@@ -6882,7 +6910,8 @@ void executeInterpreterCommands(std::vector<std::vector<std::string>>&& commands
         logFilePath = defaultLogFilePath;
         disableLogging = true;
         #endif
-        return;
+        return false;
     }
     threadStart(&interpreterThread);
+    return true;
 }

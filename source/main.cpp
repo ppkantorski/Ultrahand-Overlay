@@ -1049,6 +1049,23 @@ static void handleTriggerExit() {
     }
 }
 
+// The root package's exit commands run once for each time Ultrahand was shown and then left. Hiding
+// isn't leaving it, and neither is a launch combo while it wasn't opened since.
+static bool rootExitDue = false;   // (set by Overlay::onShow)
+
+// Left while a notification is showing: Ultrahand hides and closes when that is over. The exit
+// commands run now, on the interpreter thread. If it can't start, exitServices() runs them.
+[[gnu::noinline]]
+static void startRootExitCommands() {
+    exitingUltrahand.store(true, std::memory_order_release);
+    if (!rootExitDue || !isFile(PACKAGE_PATH + EXIT_PACKAGE_FILENAME)) return;
+    auto commands = loadSpecificSectionFromIni(PACKAGE_PATH + EXIT_PACKAGE_FILENAME, "exit");
+    if (commands.empty()) return;
+    runningInterpreter.store(true, std::memory_order_release);
+    if (executeInterpreterCommands(std::move(commands), PACKAGE_PATH, "exit", true))
+        rootExitDue = false;
+}
+
 // Defined after returnContextStack is declared (~line 4179); forward-declared
 // here so ScriptOverlay::handleInput() (which precedes that point) can call it.
 static bool handleTriggerReturnToPackages(const std::string& packagePath);
@@ -7989,6 +8006,7 @@ public:
                     if (tsl::notification && tsl::notification->isActive()) {
                         tsl::Overlay::get()->closeAfter();
                         tsl::Overlay::get()->hide(true);
+                        startRootExitCommands();
                         return true;
                     }
                     ult::launchingOverlay.store(true, std::memory_order_release);
@@ -9529,6 +9547,7 @@ public:
                     if (tsl::notification && tsl::notification->isActive()) {
                         tsl::Overlay::get()->closeAfter();
                         tsl::Overlay::get()->hide(true);
+                        startRootExitCommands();
                     } else {
                         ult::launchingOverlay.store(true, std::memory_order_release);
                         exitingUltrahand.store(true, release);
@@ -9856,7 +9875,9 @@ public:
      * This function is called when the overlay transitions from an invisible state to a visible state.
      * It can be used to perform actions or updates specific to the overlay's visibility.
      */
-    virtual void onShow() override {} 
+    virtual void onShow() override {
+        rootExitDue = true;
+    }
     
     /**
      * @brief Performs actions when the overlay becomes visible.
@@ -10196,7 +10217,7 @@ public:
         closeInterpreterThread(); // just in case ¯\_(ツ)_/¯
         if (homeOnExitNs) pressHomePad(homePad, homeOnExitNs);  // Home Shortcut
 
-        if ((exitingUltrahand.load(acquire) || pendingExitPackage.load(acquire)) && !reloadingBoot)
+        if (rootExitDue && (exitingUltrahand.load(acquire) || pendingExitPackage.load(acquire)))
             executeIniCommands(PACKAGE_PATH + EXIT_PACKAGE_FILENAME, "exit");
         pendingExitPackage.store(false, std::memory_order_release); // consumed
 

@@ -269,7 +269,7 @@ sdmc:/
 │   │   ├── package.ini                 ← starter package (made on the first launch)
 │   │   ├── config.ini                  ← starter package state
 │   │   ├── boot_package.ini            ← optional: [on-boot] runs once per console boot, [boot] when Ultrahand opens
-│   │   ├── exit_package.ini            ← optional: runs when the overlay closes
+│   │   ├── exit_package.ini            ← optional: [exit] runs when you leave Ultrahand, [on-reboot] / [on-shutdown] before a reboot / shutdown command
 │   │   ├── lang/                       ← optional: <language>.json for the root package and package names
 │   │   └── <YOUR_PACKAGE>/             ← installed packages (one folder each)
 │   │       ├── package.ini
