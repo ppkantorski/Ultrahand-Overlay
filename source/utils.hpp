@@ -13,7 +13,7 @@
  *   of the project's documentation and must remain intact.
  *
  *  Licensed under GPLv2
- *  Copyright (c) 2023-2026 ppkantorski
+ *  Copyright (c) 2023-2027 ppkantorski
  ********************************************************************************/
 
 #pragma once

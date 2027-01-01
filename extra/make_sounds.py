@@ -18,7 +18,7 @@ Description:
     of the project's documentation and must remain intact.
 
 Licensed under GPLv2
-Copyright (c) 2026 ppkantorski
+Copyright (c) 2026-2027 ppkantorski
 """
 import os
 import sys

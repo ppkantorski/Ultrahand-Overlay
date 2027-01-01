@@ -387,4 +387,4 @@ Contributions are welcome. Open an [issue](https://github.com/ppkantorski/Ultrah
 
 Licensed under [GPLv2](LICENSE), with a [custom library](https://github.com/ppkantorski/libultrahand/tree/main/libultra) under [CC-BY-4.0](SUB_LICENSE).
 
-Copyright © 2023-2026 ppkantorski
+Copyright © 2023-2027 ppkantorski

@@ -32,7 +32,7 @@
 #   - `ovlmenu.ovl` file in the script directory
 #
 # Licensed under GPLv2
-# Copyright (c) 2025-2026 ppkantorski
+# Copyright (c) 2025-2027 ppkantorski
 ##################################################################################
 
 import os
