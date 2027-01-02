@@ -126,8 +126,8 @@ constexpr std::string_view MODE_PATTERN = ";mode=";
 constexpr std::string_view GROUPING_PATTERN = ";grouping=";
 constexpr std::string_view FOOTER_PATTERN = ";footer=";
 constexpr std::string_view FOOTER_HIGHLIGHT_PATTERN = ";footer_highlight=";
-constexpr std::string_view FOOTER_COLOR_PATTERN = ";footer_color="; // rgb888 hex, e.g. "#RRGGBB" or "RRGGBB"
-constexpr std::string_view TEXT_COLOR_PATTERN = ";text_color="; // rgb888 hex, e.g. "#RRGGBB" or "RRGGBB"
+constexpr std::string_view FOOTER_COLOR_PATTERN = ";footer_color="; // hex, e.g. "#RRGGBB", "RRGGBB" or "#RGB"
+constexpr std::string_view TEXT_COLOR_PATTERN = ";text_color="; // hex, e.g. "#RRGGBB", "RRGGBB" or "#RGB"
 constexpr std::string_view HOLD_PATTERN = ";hold=";
 
 constexpr std::string_view VISIBILITY_CONDITION_PATTERN = ";visibility_condition=";
@@ -145,7 +145,7 @@ constexpr std::string_view SCROLLABLE_PATTERN = ";scrollable=";
 constexpr std::string_view TOP_PIVOT_PATTERN = ";top_pivot=";
 constexpr std::string_view BOTTOM_PIVOT_PATTERN = ";bottom_pivot=";
 constexpr std::string_view BACKGROUND_PATTERN = ";background="; // true or false
-constexpr std::string_view BG_COLOR_PATTERN = ";bg_color="; // rgb888 hex, e.g. "#RRGGBB" or "RRGGBB"
+constexpr std::string_view BG_COLOR_PATTERN = ";bg_color="; // hex, e.g. "#RRGGBB", "RRGGBB" or "#RGB"
 constexpr std::string_view BORDER_PATTERN = ";border="; // true or false
 constexpr std::string_view HEADER_INDENT_PATTERN = ";header_indent="; // true or false
 constexpr std::string_view HEADER_PATTERN = ";header="; // true: the table counts as a header (default false)
@@ -3005,7 +3005,7 @@ public:
                 { &API_NOTIFICATIONS,     &useNotifications,        "notifications",                true,  0 },
                 { &API_TOGGLE_HOTKEY,     &useNotificationsHotkey,  "notifications_hotkey",         true,  0 },
                 { &SWITCH_2_STYLE,        &useSwitch2Notifications, "notifications_switch_2_style", true,  0 },
-                { &COMPACT_SIZE,          &useCompactNotifications, "notifications_compact_size",   false, 0 },
+                { &COMPACT_SIZE,          &useCompactNotifications, "notifications_compact_size",   COMPACT_NOTIFICATIONS_DEFAULT, 0 },
             };
             s_compactSizeItem = nullptr;
             addHeader(list, NOTIFICATION_SETTINGS);
@@ -3015,11 +3015,11 @@ public:
             {
                 const auto maxNotifIt = ultrahandSection.find("max_notifications");   // (section loaded above)
                 const std::string maxNotifIniStr = maxNotifIt != ultrahandSection.end() ? maxNotifIt->second : std::string();
-                const int maxNotifCurrent = std::max(1, std::min(ult::stoi(maxNotifIniStr.empty() ? "8" : maxNotifIniStr),
-                                                                  tsl::NotificationPrompt::MAX_VISIBLE));
-
-                // The last one (every slot there is): as many as fit on the screen
+                // The last one (every slot there is, and the default): as many as fit on the screen
                 const int sliderMax = tsl::NotificationPrompt::MAX_VISIBLE;
+                const int maxNotifCurrent = maxNotifIniStr.empty() ? sliderMax
+                                          : std::max(1, std::min(ult::stoi(maxNotifIniStr), sliderMax));
+
                 std::vector<std::string> notifLabels;
                 for (int i = 1; i < sliderMax; ++i)
                     notifLabels.push_back(std::to_string(i));
@@ -4400,7 +4400,7 @@ public:
         auto* rootFrame = (filePath == PACKAGE_PATH)
             ? new tsl::elm::OverlayFrame(CAPITAL_ULTRAHAND_PROJECT_NAME, versionLabel, noClickableItems)
             : new tsl::elm::OverlayFrame(packageName,
-                !lastPackageHeader.empty() ? lastPackageHeader + "?Ultrahand Script" : (packageVersion.empty() ? CAPITAL_ULTRAHAND_PROJECT_NAME + " Script" : packageVersion + " "+DIVIDER_SYMBOL+" " + CAPITAL_ULTRAHAND_PROJECT_NAME + " Script"),
+                !lastPackageHeader.empty() ? tsl::stripTextTags(lastPackageHeader) + "?Ultrahand Script" : (packageVersion.empty() ? CAPITAL_ULTRAHAND_PROJECT_NAME + " Script" : packageVersion + " "+DIVIDER_SYMBOL+" " + CAPITAL_ULTRAHAND_PROJECT_NAME + " Script"),
                 noClickableItems);
 
         rootFrame->setContent(list);
@@ -5758,7 +5758,7 @@ public:
         } else {
            rootFrame = new tsl::elm::OverlayFrame(
                (!packageHeader.title.empty()) ? packageHeader.title : (!packageRootLayerTitle.empty() ? packageRootLayerTitle : getNameFromPath(filePath)),
-               !lastPackageHeader.empty() ? lastPackageHeader : (packageHeader.version != "" ? (!packageRootLayerVersion.empty() ? packageRootLayerVersion : packageHeader.version) + "  Ultrahand Package" : "Ultrahand Package"),
+               !lastPackageHeader.empty() ? tsl::stripTextTags(lastPackageHeader) : (packageHeader.version != "" ? (!packageRootLayerVersion.empty() ? packageRootLayerVersion : packageHeader.version) + "  Ultrahand Package" : "Ultrahand Package"),
                noClickableItems,
                "",
                packageHeader.color);
@@ -6445,10 +6445,10 @@ bool drawCommandsMenu(
                 if (commands.size() == 0) {
                     if (optionName.front() == '@') {
                         if (drawLocation.empty()) {
-                            pageLeftName = optionName.substr(1);
+                            pageLeftName = tsl::stripTextTags(optionName.substr(1));
                             drawLocation = LEFT_STR;
                         } else {
-                            pageRightName = optionName.substr(1);
+                            pageRightName = tsl::stripTextTags(optionName.substr(1));
                             usingPages = true;
                             drawLocation = RIGHT_STR;
                         }
@@ -7798,7 +7798,7 @@ public:
 
         auto* rootFrame = new tsl::elm::OverlayFrame(
            (!packageHeader.title.empty()) ? packageHeader.title : (!packageRootLayerTitle.empty() ? packageRootLayerTitle : getNameFromPath(packagePath)),
-           ((!pageHeader.empty() && packageHeader.show_version != TRUE_STR) ? pageHeader: (packageHeader.version != "" ? (!packageRootLayerVersion.empty() ? packageRootLayerVersion : packageHeader.version) + " "+DIVIDER_SYMBOL+" Ultrahand Package" : "Ultrahand Package")),
+           ((!pageHeader.empty() && packageHeader.show_version != TRUE_STR) ? tsl::stripTextTags(pageHeader) : (packageHeader.version != "" ? (!packageRootLayerVersion.empty() ? packageRootLayerVersion : packageHeader.version) + " "+DIVIDER_SYMBOL+" Ultrahand Package" : "Ultrahand Package")),
            noClickableItems,
            "",
            packageHeader.color,
@@ -9764,7 +9764,15 @@ void initializeSettingsAndDirectories() {
     ensureDefault("silence_notifications",    FALSE_STR);
     ensureDefault("notifications",            TRUE_STR);
     ensureDefault("notifications_hotkey",     TRUE_STR);
-    ensureDefault("max_notifications",        "8");
+    {   // Before 2.7.3 (no Compact Size yet) 8 was the default and the most: it carries over as Uncapped
+        const auto old = sec.find("max_notifications");
+        if (old != sec.end() && old->second == "8" && sec.count("notifications_compact_size") == 0) {
+            sec.erase(old);
+            tsl::maxNotifications = tsl::NotificationPrompt::MAX_VISIBLE;
+        }
+        ensureDefault("max_notifications",    std::to_string(tsl::NotificationPrompt::MAX_VISIBLE));
+        ensureDefault("notifications_compact_size", COMPACT_NOTIFICATIONS_DEFAULT ? TRUE_STR : FALSE_STR);
+    }
     ensureDefault("hold_duration",            "2000");
     ensureDefault("master_volume_mode",       "both");
     ensureDefault("hide_clock",               FALSE_STR);

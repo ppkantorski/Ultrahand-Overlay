@@ -1565,41 +1565,6 @@ void addGap(tsl::elm::List* list, s32 gapHeight) {
 }
 
 
-// Cuts a wrapped line of a table's cell (2 * row, + 1: the info column) where its color changes: only
-// of a text with color tags. Apart from those, text in parentheses, which has the table's highlight color.
-static void addCellPieces(tsl::ColorText& colors, const std::string& line, size_t cell,
-                          std::vector<tsl::TextPiece>& pieces) {
-    if (colors.marks.empty()) return;
-    size_t start = 0;
-    u32  rgba   = colors.rgba;
-    bool inside = false;
-    const auto add = [&](size_t end) {
-        if (end > start)
-            pieces.push_back({rgba, static_cast<u32>(start), static_cast<u32>(end - start), 0, 0,
-                              static_cast<u32>(cell), inside});
-        start = end;
-    };
-    for (size_t i = 0; i < line.size(); ++i) {
-        const char c = line[i];
-        if (c == ' ') continue;
-        colors.advance(c);
-        if (colors.rgba != rgba) {
-            add(i);
-            rgba = colors.rgba;
-        }
-        if (c == '(' || c == ')') {
-            add(i);
-            inside = false;
-            if (c == '(') {
-                add(i + 1);
-                inside = true;
-            }
-        }
-    }
-    add(line.size());
-}
-
-
 // ─── Helper: flatten + placeholder + wrap & expand ─────────────────────────────
 static bool buildTableDrawerLines(
     const std::vector<std::vector<std::string>>& tableData,
@@ -1615,8 +1580,7 @@ static bool buildTableDrawerLines(
     std::vector<std::string>&                    outSection,
     std::vector<std::string>&                    outInfo,
     std::vector<s32>&                            outY,
-    std::vector<int>&                            outX,
-    std::vector<tsl::TextPiece>&                 outPieces   // the cells with color tags, in order
+    std::vector<int>&                            outX
 ) {
     static constexpr size_t lineHeight = 16;
     static constexpr size_t fontSize = 16;
@@ -1628,7 +1592,6 @@ static bool buildTableDrawerLines(
     outInfo.clear();
     outY.clear();
     outX.clear();
-    outPieces.clear();
 
     size_t curY = startGap;
     bool anyReplacementsMade = false;
@@ -1652,10 +1615,8 @@ static bool buildTableDrawerLines(
             const std::string& infoTextRaw = (i < infos.size()) ? infos[i] : "";
             infoText = (infoTextRaw.find(NULL_STR) != std::string::npos) ? UNAVAILABLE_SELECTION : infoTextRaw;
 
-            tsl::ColorText secColors(baseText), infoColors(infoText);
-
             wrappedLines = tsl::wrapText(
-                secColors.text,
+                tsl::stripTextTags(baseText),
                 xMax - 8,
                 wrappingMode,
                 useWrappedTextIndent,
@@ -1671,7 +1632,7 @@ static bool buildTableDrawerLines(
             // passing a non-zero indentWidth can affect effective line width inside
             // wrapText even when useIndent=false, causing uneven line breaks).
             wrappedInfoLines = tsl::wrapText(
-                infoColors.text,
+                tsl::stripTextTags(infoText),
                 static_cast<float>(xMax) + 4.0f - static_cast<float>(columnOffset),
                 wrappingMode,
                 false,
@@ -1685,12 +1646,10 @@ static bool buildTableDrawerLines(
                 const std::string secLine  = (j < wrappedLines.size())     ? wrappedLines[j]     : "";
                 const std::string infoLine = (j < wrappedInfoLines.size()) ? wrappedInfoLines[j] : "";
 
-                addCellPieces(secColors,  secLine,  2 * outSection.size(),     outPieces);
-                addCellPieces(infoColors, infoLine, 2 * outSection.size() + 1, outPieces);
+                lineInfoWidth = tsl::gfx::calculateStringWidth(infoLine, fontSize, false);
+
                 outSection.push_back(secLine);
                 outInfo.push_back(infoLine);
-
-                lineInfoWidth = tsl::gfx::calculateStringWidth(infoLine, fontSize, false);
 
                 xPos = 0;
                 if (alignment == LEFT_STR) {
@@ -1705,6 +1664,9 @@ static bool buildTableDrawerLines(
                 outY.push_back(static_cast<s32>(curY));
                 curY += lineHeight + newlineGap;
             }
+            // (the rows' colors and styles, once they are measured)
+            tsl::carryTextTags(baseText, &outSection[outSection.size() - rowCount], rowCount);
+            tsl::carryTextTags(infoText, &outInfo[outInfo.size() - rowCount], rowCount);
         }
     };
 
@@ -1844,13 +1806,12 @@ void drawTable(
     std::vector<std::string> cacheExpSec, cacheExpInfo;
     std::vector<s32>         cacheYOff;
     std::vector<s32>         cacheXOff;
-    std::vector<tsl::TextPiece> cachePieces;
 
     const bool usingPlaceholders = buildTableDrawerLines(
         tableData, sectionLines, infoLines, packagePath,
         columnOffset, startGap, newlineGap,
         wrappingMode, alignment, useWrappedTextIndent,
-        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff, cachePieces
+        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff
     ) && isPolling;
 
     // Resolve colors once outside the render loop
@@ -1884,8 +1845,7 @@ void drawTable(
          cacheExpSec  = std::move(cacheExpSec),
          cacheExpInfo = std::move(cacheExpInfo),
          cacheYOff    = std::move(cacheYOff),
-         cacheXOff    = std::move(cacheXOff),
-         cachePieces  = std::move(cachePieces)]
+         cacheXOff    = std::move(cacheXOff)]
         (tsl::gfx::Renderer* renderer, s32 x, s32 y, s32 w, s32 h) mutable {
 
             if (usingPlaceholders) {
@@ -1896,7 +1856,7 @@ void drawTable(
                         tableData, sectionLines, infoLines, packagePath,
                         columnOffset, startGap, newlineGap,
                         wrappingMode, alignment, useWrappedTextIndent,
-                        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff, cachePieces
+                        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff
                     );
                     lastUpdateNS = currentNS;
                 }
@@ -1952,41 +1912,19 @@ void drawTable(
                 firstVis = lo;
             }
 
-            // A cell with color tags (most tables have none): its pieces, one after the other. False if
-            // it has none. Called in the cells' order.
-            size_t nextPiece = 0;
-            const auto drawPieces = [&](const std::string& text, size_t cell, s32 textX, s32 textY,
-                                        const tsl::Color& color, const tsl::Color& insideColor) {
-                while (nextPiece < cachePieces.size() && cachePieces[nextPiece].line < cell) ++nextPiece;
-                if (nextPiece == cachePieces.size() || cachePieces[nextPiece].line != cell) return false;
-                const bool highlight = (cell & 1) && !sameCol;   // (the info column's parentheses)
-                std::string part;
-                for (; nextPiece < cachePieces.size() && cachePieces[nextPiece].line == cell; ++nextPiece) {
-                    const tsl::TextPiece& p = cachePieces[nextPiece];
-                    part.assign(text, p.start, p.len);
-                    textX += (p.rgba ? renderer->drawString(part, false, textX, textY, 16, tsl::FullColor(p.rgba))
-                            : p.special && highlight ? renderer->drawString(part, false, textX, textY, 16, insideColor)
-                            : renderer->drawStringWithColoredSections(part, false, tsl::s_dividerSpecialChars, textX, textY, 16,
-                                                                      color, highlight ? color : dividerColor)).first;
-                }
-                return true;
-            };
-
             if (sameCol) {
                 // Fastest path: same colors, minimal function calls
                 for (size_t i = firstVis; i < count; ++i) {
                     const s32 yPos = y + cacheYOff[i];
                     if (yPos >= kClipBottom) break;
-                    if (cachePieces.empty() || !drawPieces(cacheExpSec[i], 2 * i, baseX, yPos, secColor, secColor))
-                        renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, baseX, yPos, 16, secColor, dividerColor);
+                    renderer->drawTaggedString(cacheExpSec[i], baseX, yPos, 16, secColor, &dividerColor, &tsl::s_dividerSpecialChars);
                     // When useHeaderIndent, right-align the info value to the same
                     // anchor as CategoryHeader::draw (getX()+2+getWidth()-valueWidth-5).
                     // Lambda x=getX()+4, w=getWidth()+4, so that anchor is x+w-valueWidth-11.
                     const s32 infoX = useHeaderIndent
-                        ? (x + w - renderer->getTextDimensions(cacheExpInfo[i], false, 16).first - 11)
+                        ? (x + w - renderer->getTaggedDimensions(cacheExpInfo[i], 16).first - 11)
                         : (x + cacheXOff[i]);
-                    if (cachePieces.empty() || !drawPieces(cacheExpInfo[i], 2 * i + 1, infoX, yPos, infoColor, infoColor))
-                        renderer->drawStringWithColoredSections(cacheExpInfo[i], false, tsl::s_dividerSpecialChars, infoX, yPos, 16, infoColor, dividerColor);
+                    renderer->drawTaggedString(cacheExpInfo[i], infoX, yPos, 16, infoColor, &dividerColor, &tsl::s_dividerSpecialChars);
                 }
             } else {
                 // Different colors path
@@ -1995,19 +1933,14 @@ void drawTable(
                 for (size_t i = firstVis; i < count; ++i) {
                     const s32 yPos = y + cacheYOff[i];
                     if (yPos >= kClipBottom) break;
-                    if (cachePieces.empty() || !drawPieces(cacheExpSec[i], 2 * i, baseX, yPos, secColor, secColor))
-                        renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, baseX, yPos, 16, secColor, dividerColor);
+                    renderer->drawTaggedString(cacheExpSec[i], baseX, yPos, 16, secColor, &dividerColor, &tsl::s_dividerSpecialChars);
                     // When useHeaderIndent, right-align the info value to the same
                     // anchor as CategoryHeader::draw (getX()+2+getWidth()-valueWidth-5).
                     // Lambda x=getX()+4, w=getWidth()+4, so that anchor is x+w-valueWidth-11.
                     const s32 infoX = useHeaderIndent
-                        ? (x + w - renderer->getTextDimensions(cacheExpInfo[i], false, 16).first - 11)
+                        ? (x + w - renderer->getTaggedDimensions(cacheExpInfo[i], 16).first - 11)
                         : (x + cacheXOff[i]);
-                    if (cachePieces.empty() || !drawPieces(cacheExpInfo[i], 2 * i + 1, infoX, yPos, infoColor, hiliteColor))
-                        renderer->drawStringWithHighlight(
-                            cacheExpInfo[i], false, infoX, yPos, 16,
-                            infoColor, hiliteColor
-                        );
+                    renderer->drawTaggedString(cacheExpInfo[i], infoX, yPos, 16, infoColor, &hiliteColor, nullptr, true);
                 }
             }
         },
@@ -3444,10 +3377,10 @@ static size_t findMatchingClose(const std::string& s,
 }
 
 
-// A '{' that isn't a notification's color tag ("{#green}", "{/}")
+// A '{' that isn't a text's tag ("{#green}", "{$bold}", "{/}")
 static bool hasPlaceholder(const std::string& s) {
     size_t pos = s.find('{');
-    while (pos != std::string::npos && (s[pos + 1] == '#' || s.compare(pos, 3, "{/}") == 0))
+    while (pos != std::string::npos && (s[pos + 1] == '#' || s[pos + 1] == '$' || s.compare(pos, 3, "{/}") == 0))
         pos = s.find('{', pos + 1);
     return pos != std::string::npos;
 }
