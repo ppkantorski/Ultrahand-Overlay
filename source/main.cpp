@@ -9074,7 +9074,7 @@ public:
                     "[Controls]\n[  Sleep Mode]\nhibernate\nexit\n\n"
                     "[  Shutdown - ]\n;hold=true\nshutdown\n\n"
 #ifdef __SWITCH2__   // no hekate or payloads on Switch 2: only a plain reboot
-                    "[  Reboot]\nreboot\n\n"
+                    "[  Reboot - ]\n;hold=true\nreboot\n\n"
 #else
                     "[*  Reboot To]\n[*Boot Entry]\nini_file_source /bootloader/hekate_ipl.ini\nfilter config\nreboot boot '{ini_file_source(*)}'\n"
                     "[*INI Entry]\nini_file_source /bootloader/ini/*.ini\nfilter config\nreboot ini '{ini_file_source(*)}'\n"
