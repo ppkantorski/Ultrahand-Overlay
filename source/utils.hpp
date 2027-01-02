@@ -613,6 +613,31 @@ void fuseDumpToIni(const std::string& outputPath = FUSE_DATA_INI_PATH) {
 }
 
 
+#ifdef __SWITCH2__
+// HDR Output in System Settings: the TV's (docked) or the console's own screen's. "on", "compatible"
+// (Compatible Software Only, the TV's only) or "off"; NULL_STR when it can't be read. state: what to
+// set first, or nullptr. Asked of the display service (disp:s), as System Settings does: it saves the
+// setting and the picture changes at once (written to set:sys, the TV follows only after docking again).
+std::string hdrState(bool docked, const char* state = nullptr) {
+    Service disp, session;
+    if (R_FAILED(smGetService(&disp, "disp:s"))) return NULL_STR;
+    u32 permission = 0;                                               // 0 off, 1 compatible, 2 on
+    Result rc = serviceDispatch(&disp, 1000, .out_num_objects = 1, .out_objects = &session);
+    if (R_SUCCEEDED(rc)) {
+        if (state) {                                                  // Set(External|Internal)DisplayHdrPermission
+            permission = OFF_STR == state ? 0 : ON_STR == state ? 2 : 1;
+            rc = serviceDispatchIn(&session, docked ? 258 : 153, permission);
+        }
+        if (R_SUCCEEDED(rc))
+            rc = serviceDispatchOut(&session, docked ? 259 : 154, permission);
+        serviceClose(&session);
+    }
+    serviceClose(&disp);
+    if (R_FAILED(rc)) return NULL_STR;
+    return !permission ? OFF_STR : docked && permission == 1 ? std::string("compatible") : ON_STR;
+}
+#endif
+
 // airplaneState, when given, gets airplane mode ("on" / "off", or null) from the same nifm
 // session. Airplane mode is nifm's wireless communication switch, the one System Settings sets.
 // wantIp false: airplane mode only (the address isn't asked for; "" is returned)
@@ -1540,6 +1565,41 @@ void addGap(tsl::elm::List* list, s32 gapHeight) {
 }
 
 
+// Cuts a wrapped line of a table's cell (2 * row, + 1: the info column) where its color changes: only
+// of a text with color tags. Apart from those, text in parentheses, which has the table's highlight color.
+static void addCellPieces(tsl::ColorText& colors, const std::string& line, size_t cell,
+                          std::vector<tsl::TextPiece>& pieces) {
+    if (colors.marks.empty()) return;
+    size_t start = 0;
+    u32  rgba   = colors.rgba;
+    bool inside = false;
+    const auto add = [&](size_t end) {
+        if (end > start)
+            pieces.push_back({rgba, static_cast<u32>(start), static_cast<u32>(end - start), 0, 0,
+                              static_cast<u32>(cell), inside});
+        start = end;
+    };
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char c = line[i];
+        if (c == ' ') continue;
+        colors.advance(c);
+        if (colors.rgba != rgba) {
+            add(i);
+            rgba = colors.rgba;
+        }
+        if (c == '(' || c == ')') {
+            add(i);
+            inside = false;
+            if (c == '(') {
+                add(i + 1);
+                inside = true;
+            }
+        }
+    }
+    add(line.size());
+}
+
+
 // ─── Helper: flatten + placeholder + wrap & expand ─────────────────────────────
 static bool buildTableDrawerLines(
     const std::vector<std::vector<std::string>>& tableData,
@@ -1555,7 +1615,8 @@ static bool buildTableDrawerLines(
     std::vector<std::string>&                    outSection,
     std::vector<std::string>&                    outInfo,
     std::vector<s32>&                            outY,
-    std::vector<int>&                            outX
+    std::vector<int>&                            outX,
+    std::vector<tsl::TextPiece>&                 outPieces   // the cells with color tags, in order
 ) {
     static constexpr size_t lineHeight = 16;
     static constexpr size_t fontSize = 16;
@@ -1567,6 +1628,7 @@ static bool buildTableDrawerLines(
     outInfo.clear();
     outY.clear();
     outX.clear();
+    outPieces.clear();
 
     size_t curY = startGap;
     bool anyReplacementsMade = false;
@@ -1590,8 +1652,10 @@ static bool buildTableDrawerLines(
             const std::string& infoTextRaw = (i < infos.size()) ? infos[i] : "";
             infoText = (infoTextRaw.find(NULL_STR) != std::string::npos) ? UNAVAILABLE_SELECTION : infoTextRaw;
 
+            tsl::ColorText secColors(baseText), infoColors(infoText);
+
             wrappedLines = tsl::wrapText(
-                baseText,
+                secColors.text,
                 xMax - 8,
                 wrappingMode,
                 useWrappedTextIndent,
@@ -1607,7 +1671,7 @@ static bool buildTableDrawerLines(
             // passing a non-zero indentWidth can affect effective line width inside
             // wrapText even when useIndent=false, causing uneven line breaks).
             wrappedInfoLines = tsl::wrapText(
-                infoText,
+                infoColors.text,
                 static_cast<float>(xMax) + 4.0f - static_cast<float>(columnOffset),
                 wrappingMode,
                 false,
@@ -1621,6 +1685,8 @@ static bool buildTableDrawerLines(
                 const std::string secLine  = (j < wrappedLines.size())     ? wrappedLines[j]     : "";
                 const std::string infoLine = (j < wrappedInfoLines.size()) ? wrappedInfoLines[j] : "";
 
+                addCellPieces(secColors,  secLine,  2 * outSection.size(),     outPieces);
+                addCellPieces(infoColors, infoLine, 2 * outSection.size() + 1, outPieces);
                 outSection.push_back(secLine);
                 outInfo.push_back(infoLine);
 
@@ -1740,43 +1806,11 @@ static bool buildTableDrawerLines(
 
 // Helper function moved outside - no lambda creation overhead
 static tsl::Color getRawColor(const std::string& c, tsl::Color defaultColor) {
-    // Check most common/special case first
     if (c == DEFAULT_STR) return defaultColor;
     
-    // Quick length check to eliminate impossible matches
-    const size_t len = c.length();
-    
-    // Group by length to reduce comparisons
-    switch (len) {
-        case 4:
-            if (c == "text") return tsl::defaultTextColor;
-            if (c == "info") return tsl::infoTextColor;
-            break;
-            
-        case 6:
-            if (c == "header") return tsl::headerTextColor;
-            break;
-            
-        case 7:
-            if (c[0] == 'w' && c == "warning") return tsl::warningTextColor;
-            if (c[0] == 's' && c == "section") return tsl::sectionTextColor;
-            if (c[0] == 'b' && c == "bad_ram") return tsl::badRamTextColor;
-            break;
-            
-        case 8:
-            if (c == "on_value") return tsl::onTextColor;
-            break;
-            
-        case 9:
-            if (c == "off_value") return tsl::offTextColor;
-            break;
-            
-        case 11:
-            if (c[0] == 'h' && c == "healthy_ram") return tsl::healthyRamTextColor;
-            if (c[0] == 'n' && c == "neutral_ram") return tsl::neutralRamTextColor;
-            break;
-    }
-    
+    tsl::Color color;
+    if (tsl::getNamedColor(c, color)) return color;
+
     return tsl::RGB888(c);
 }
 
@@ -1810,12 +1844,13 @@ void drawTable(
     std::vector<std::string> cacheExpSec, cacheExpInfo;
     std::vector<s32>         cacheYOff;
     std::vector<s32>         cacheXOff;
+    std::vector<tsl::TextPiece> cachePieces;
 
     const bool usingPlaceholders = buildTableDrawerLines(
         tableData, sectionLines, infoLines, packagePath,
         columnOffset, startGap, newlineGap,
         wrappingMode, alignment, useWrappedTextIndent,
-        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff
+        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff, cachePieces
     ) && isPolling;
 
     // Resolve colors once outside the render loop
@@ -1849,7 +1884,8 @@ void drawTable(
          cacheExpSec  = std::move(cacheExpSec),
          cacheExpInfo = std::move(cacheExpInfo),
          cacheYOff    = std::move(cacheYOff),
-         cacheXOff    = std::move(cacheXOff)]
+         cacheXOff    = std::move(cacheXOff),
+         cachePieces  = std::move(cachePieces)]
         (tsl::gfx::Renderer* renderer, s32 x, s32 y, s32 w, s32 h) mutable {
 
             if (usingPlaceholders) {
@@ -1860,7 +1896,7 @@ void drawTable(
                         tableData, sectionLines, infoLines, packagePath,
                         columnOffset, startGap, newlineGap,
                         wrappingMode, alignment, useWrappedTextIndent,
-                        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff
+                        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff, cachePieces
                     );
                     lastUpdateNS = currentNS;
                 }
@@ -1916,19 +1952,41 @@ void drawTable(
                 firstVis = lo;
             }
 
+            // A cell with color tags (most tables have none): its pieces, one after the other. False if
+            // it has none. Called in the cells' order.
+            size_t nextPiece = 0;
+            const auto drawPieces = [&](const std::string& text, size_t cell, s32 textX, s32 textY,
+                                        const tsl::Color& color, const tsl::Color& insideColor) {
+                while (nextPiece < cachePieces.size() && cachePieces[nextPiece].line < cell) ++nextPiece;
+                if (nextPiece == cachePieces.size() || cachePieces[nextPiece].line != cell) return false;
+                const bool highlight = (cell & 1) && !sameCol;   // (the info column's parentheses)
+                std::string part;
+                for (; nextPiece < cachePieces.size() && cachePieces[nextPiece].line == cell; ++nextPiece) {
+                    const tsl::TextPiece& p = cachePieces[nextPiece];
+                    part.assign(text, p.start, p.len);
+                    textX += (p.rgba ? renderer->drawString(part, false, textX, textY, 16, tsl::FullColor(p.rgba))
+                            : p.special && highlight ? renderer->drawString(part, false, textX, textY, 16, insideColor)
+                            : renderer->drawStringWithColoredSections(part, false, tsl::s_dividerSpecialChars, textX, textY, 16,
+                                                                      color, highlight ? color : dividerColor)).first;
+                }
+                return true;
+            };
+
             if (sameCol) {
                 // Fastest path: same colors, minimal function calls
                 for (size_t i = firstVis; i < count; ++i) {
                     const s32 yPos = y + cacheYOff[i];
                     if (yPos >= kClipBottom) break;
-                    renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, baseX, yPos, 16, secColor, dividerColor);
+                    if (cachePieces.empty() || !drawPieces(cacheExpSec[i], 2 * i, baseX, yPos, secColor, secColor))
+                        renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, baseX, yPos, 16, secColor, dividerColor);
                     // When useHeaderIndent, right-align the info value to the same
                     // anchor as CategoryHeader::draw (getX()+2+getWidth()-valueWidth-5).
                     // Lambda x=getX()+4, w=getWidth()+4, so that anchor is x+w-valueWidth-11.
                     const s32 infoX = useHeaderIndent
                         ? (x + w - renderer->getTextDimensions(cacheExpInfo[i], false, 16).first - 11)
                         : (x + cacheXOff[i]);
-                    renderer->drawStringWithColoredSections(cacheExpInfo[i], false, tsl::s_dividerSpecialChars, infoX, yPos, 16, infoColor, dividerColor);
+                    if (cachePieces.empty() || !drawPieces(cacheExpInfo[i], 2 * i + 1, infoX, yPos, infoColor, infoColor))
+                        renderer->drawStringWithColoredSections(cacheExpInfo[i], false, tsl::s_dividerSpecialChars, infoX, yPos, 16, infoColor, dividerColor);
                 }
             } else {
                 // Different colors path
@@ -1937,17 +1995,19 @@ void drawTable(
                 for (size_t i = firstVis; i < count; ++i) {
                     const s32 yPos = y + cacheYOff[i];
                     if (yPos >= kClipBottom) break;
-                    renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, baseX, yPos, 16, secColor, dividerColor);
+                    if (cachePieces.empty() || !drawPieces(cacheExpSec[i], 2 * i, baseX, yPos, secColor, secColor))
+                        renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, baseX, yPos, 16, secColor, dividerColor);
                     // When useHeaderIndent, right-align the info value to the same
                     // anchor as CategoryHeader::draw (getX()+2+getWidth()-valueWidth-5).
                     // Lambda x=getX()+4, w=getWidth()+4, so that anchor is x+w-valueWidth-11.
                     const s32 infoX = useHeaderIndent
                         ? (x + w - renderer->getTextDimensions(cacheExpInfo[i], false, 16).first - 11)
                         : (x + cacheXOff[i]);
-                    renderer->drawStringWithHighlight(
-                        cacheExpInfo[i], false, infoX, yPos, 16,
-                        infoColor, hiliteColor
-                    );
+                    if (cachePieces.empty() || !drawPieces(cacheExpInfo[i], 2 * i + 1, infoX, yPos, infoColor, hiliteColor))
+                        renderer->drawStringWithHighlight(
+                            cacheExpInfo[i], false, infoX, yPos, 16,
+                            infoColor, hiliteColor
+                        );
                 }
             }
         },
@@ -3384,6 +3444,15 @@ static size_t findMatchingClose(const std::string& s,
 }
 
 
+// A '{' that isn't a notification's color tag ("{#green}", "{/}")
+static bool hasPlaceholder(const std::string& s) {
+    size_t pos = s.find('{');
+    while (pos != std::string::npos && (s[pos + 1] == '#' || s.compare(pos, 3, "{/}") == 0))
+        pos = s.find('{', pos + 1);
+    return pos != std::string::npos;
+}
+
+
 /**
  * @brief Recursively resolves nested placeholders in a string from innermost to outermost.
  *
@@ -3454,7 +3523,7 @@ static bool replacePlaceholdersRecursivelyImpl(
                 // Skip recursion entirely if inner is empty or has no placeholders
                 if (innerLen > 0) {
                     inner.assign(arg, innerStart, innerLen);
-                    if (inner.find('{') != std::string::npos) {
+                    if (hasPlaceholder(inner)) {
                         innerChanged = replacePlaceholdersRecursivelyImpl(inner, placeholders, placeholderCount, ctx);
                         
                         // If recursion made no changes and inner still has unresolved placeholders,
@@ -3517,15 +3586,16 @@ namespace {
         "{ultrahand_version}", "{package_version}",
         "{cpu_speedo}", "{cpu_iddq}", "{gpu_speedo}", "{gpu_iddq}", "{soc_speedo}", "{soc_iddq}",
         "{title_id}", "{build_id}", "{local_ip}", "{airplane_state}",
-        "{volume}", "{master_volume}", "{hen_version}", "{backlight}"
+        "{volume}", "{master_volume}", "{hen_version}", "{hdr_docked_state}",
+        "{hdr_handheld_state}", "{backlight}"
     };
     constexpr size_t kGeneralCount = sizeof(kGeneralKeys) / sizeof(kGeneralKeys[0]);
     enum : size_t { kLocalIp = 18, kAirplaneState = 19 };
     // (generalValue's cases follow this order; the last, {backlight}, is its default)
-    static_assert(kGeneralCount == 24 && kGeneralCount <= 32);
+    static_assert(kGeneralCount == 26 && kGeneralCount <= 32);
     static_assert(std::string_view(kGeneralKeys[kLocalIp]) == "{local_ip}" &&
                   std::string_view(kGeneralKeys[kAirplaneState]) == "{airplane_state}" &&
-                  std::string_view(kGeneralKeys[23]) == "{backlight}");
+                  std::string_view(kGeneralKeys[25]) == "{backlight}");
 
     std::mutex  g_generalMutex;
     std::string g_generalValues[kGeneralCount];
@@ -3573,8 +3643,12 @@ namespace {
             case 21: value = getMasterVolumeLevel(); break;
         #ifdef __SWITCH2__
             case 22: value = kaihenVersion[0] ? kaihenVersion : UNAVAILABLE_SELECTION; break;
+            case 23: value = hdrState(true); break;
+            case 24: value = hdrState(false); break;
         #else
-            case 22: value = UNAVAILABLE_SELECTION; break;   // (Switch 2 only, as {hekate_version} is Switch 1's)
+            case 22:                                         // (Switch 2 only, as {hekate_version} is Switch 1's)
+            case 23:
+            case 24: value = UNAVAILABLE_SELECTION; break;
         #endif
             default: value = getBacklightLevel(); break;
         }
@@ -5686,6 +5760,19 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
             break;
             
         case 'h':
+            if (commandName == "hdr-docked" || commandName == "hdr-handheld") {
+                // hdr-docked on | compatible | off, hdr-handheld on | off (Switch 2)
+            #ifdef __SWITCH2__
+                const bool docked = (commandName == "hdr-docked");
+                const std::string state = (cmdSize >= 2) ? getUnquoted(cmd, 1) : std::string();
+                if ((state != ON_STR && state != OFF_STR && !(docked && state == "compatible")) ||
+                    hdrState(docked, state.c_str()) != state)
+                    setCommandFailed();
+            #else
+                setCommandFailed();
+            #endif
+                return;
+            }
             // hibernate: sleep through spsm (EnterSleep, cmd 1). Overlays can't reach am's sleep
             // sequence. Returns after wake.
             if (commandName == "hibernate") {

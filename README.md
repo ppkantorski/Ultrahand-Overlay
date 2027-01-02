@@ -65,11 +65,11 @@ For more, see [Ultrahand Overlays](https://github.com/ppkantorski#ultrahand-over
 Packages are INI files that build their own menus. They can use:
 - **Launch integration:** a key combo per package, hide/star state, and boot/exit hooks (`boot_package.ini` / `exit_package.ini`)
 - **Overlay control:** launch overlays, run package sections, go back, exit to the menu
-- **Dynamic UI:** toggles, sliders (with an icon, and a live start value such as the current volume or brightness), dropdowns, tables (written inline or loaded from a text file), notifications (title, duration, alignment, icon), `set-footer`, and `refresh` for the page, theme or wallpaper
+- **Dynamic UI:** toggles, sliders (with an icon, and a live start value such as the current volume or brightness), dropdowns, tables (written inline or loaded from a text file, with colored words such as `{#green}On{/}`), notifications (title, duration, alignment, icon), `set-footer`, and `refresh` for the page, theme or wallpaper
 - **Status bar widget:** optional clock, temperature and battery
 - **Translations:** a package's `lang/<language>.json` translates its text in Ultrahand's language. `/switch/.packages/lang/` does the same for the root package and the package names, and `/switch/.overlays/lang/` for the overlay names
-- **Notifications:** `notify` / `notify-now` show a message from a script. A `.notify` JSON file in `/config/ultrahand/notifications/` queues one. A file that waited more than 3 s before an overlay could show it (e.g. while a plain Tesla overlay was open on Switch 1) is dropped, unless it sets `"live": false`. With `"update": true` it can change while it is shown (see [NOTIFICATIONS.md](https://github.com/ppkantorski/libultrahand/blob/main/NOTIFICATIONS.md))
-- **Placeholders:** values from INI, JSON, hex, list, file and time sources, hardware info (`{ams_version}`, `{hen_version}`, `{hos_version}`, `{title_id}`, `{build_id}`, `{ram_vendor}`, `{local_ip}`, `{airplane_state}`, `{volume}`, `{master_volume}`, `{backlight}`, fuse data and more), plus math and string operations
+- **Notifications:** `notify` / `notify-now` show a message from a script. Words can have a color, such as `{#green}Done{/}` or `{#FFAA00}Done{/}`. A `.notify` JSON file in `/config/ultrahand/notifications/` queues one. A file that waited more than 3 s before an overlay could show it (e.g. while a plain Tesla overlay was open on Switch 1) is dropped, unless it sets `"live": false`. With `"update": true` it can change while it is shown (see [NOTIFICATIONS.md](https://github.com/ppkantorski/libultrahand/blob/main/NOTIFICATIONS.md))
+- **Placeholders:** values from INI, JSON, hex, list, file and time sources, hardware info (`{ams_version}`, `{hen_version}`, `{hos_version}`, `{title_id}`, `{build_id}`, `{ram_vendor}`, `{local_ip}`, `{airplane_state}`, `{hdr_docked_state}`, `{hdr_handheld_state}`, `{volume}`, `{master_volume}`, `{backlight}`, fuse data and more), plus math and string operations
 - **Conditions:** `try:` blocks, checks such as `path_exists` and `matching_val`, `erista:` / `mariko:` / `nx:` / `ounce:` blocks (`nx` is Switch 1, `ounce` is Switch 2), version checks, and conditions for showing an item or a toggle's state
 - **File operations:** copy, move, delete, rename, mkdir, touch, mirror, compare, flag, dot-clean
 - **Download and extraction:** download with retry and unzip. The first download does a one-time NTP sync with `pool.ntp.org`, so SSL handshakes don't fail on a wrong clock
@@ -80,7 +80,7 @@ Packages are INI files that build their own menus. They can use:
 - **One package for both consoles:** `;system=nx` or `;system=ounce` on an item or in the package's header shows it only where it works
 - **Protected files:** deletes, moves, copies, downloads and unzips can't touch the console's own files, such as its installed games, saves, emuMMC and boot files
 - **System modules:** start, stop and restart them, and check whether one is installed or running. On Switch 2 these are kaiHEN plugins, by name (`module restart sys-tune`)
-- **System control:** reboot (on Switch 1 also to a Hekate boot entry, ini, UMS or payload), shutdown, sleep, Airplane Mode, volume, master volume, backlight, region
+- **System control:** reboot (on Switch 1 also to a Hekate boot entry, ini, UMS or payload), shutdown, sleep, Airplane Mode, HDR of the TV and of the console's screen (Switch 2), volume, master volume, backlight, region
 
 The [Wiki](https://github.com/ppkantorski/Ultrahand-Overlay/wiki) has the full documentation.
 
@@ -149,11 +149,9 @@ Menus, packages, themes, wallpapers and settings work as on Switch 1. What is di
 - **Overlay Memory:** 32 to 64 MB, 48 MB by default. It is shared by nx-ovlloader, the open overlay and the picture on the screen, and changes without a restart
 - **Overlays** have to be built for Switch 2 with libultrahand. Switch 1 overlays, Tesla ones included, are listed as unsupported and can't be opened
 - **System modules** are kaiHEN plugins in `/kaihen/plugins/`, and packages address them by name instead of a title ID
-- **Lock screen:** overlays stay off it by default (`on_lock_screen` in `config.ini`)
 
 Not available on Switch 2:
 
-- Screenshots that include the overlay
 - Rebooting to Hekate or a payload; Reboot is a plain reboot
 - The audio patch for a master volume above 100%
 - Speedo and IDDQ readings in System Information
@@ -190,6 +188,7 @@ Press `PLUS` on the main screen to open Settings.
 - **Language:** the UI language (from `/config/ultrahand/lang/`)
 - **Notifications:** how notifications behave, and API notification settings
   - Silence them, set the maximum number shown, turn the startup notification on or off, Switch 2 style
+  - **Compact Size:** with Switch 2 style, notifications at about the size of the Switch 2's own
   - Other sysmodules and apps can send notifications with `.notify` JSON files in `/config/ultrahand/notifications/`, filtered per app, with square RGBA icons (8 to 128 px)
   - **API Toggle Hotkey:** hold `MINUS` for about 4s to turn API notifications on or off
 - **System:** device info, and Overlay Memory (4 / 6 / 8 / 10 MB, or more if set elsewhere; 32 to 64 MB on Switch 2)
@@ -208,7 +207,7 @@ Press `PLUS` on the main screen to open Settings.
 - **Miscellaneous:**
   - **Input:** launch combos, swipe to open, Hold C to Open (Switch 2), Home Shortcut, stick navigation, button and touch haptics, hold duration
   - **Menu:** user guide, Inline Packages, Root Package First, Page Swap, Single Page, show hidden, show delete, show unsupported overlays, right side mode
-  - **Features:** opaque screenshots (Switch 1), NTP sync for downloads, Master Volume (both, handheld or docked)
+  - **Features:** opaque screenshots, NTP sync for downloads, Master Volume (both, handheld or docked)
 
 Overlays and packages can each get their own launch combo in their settings menu (`Y`).
 

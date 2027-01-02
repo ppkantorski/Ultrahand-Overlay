@@ -1591,6 +1591,8 @@ private:
     static inline tsl::elm::ToggleListItem* s_dynamicLogoItem = nullptr;
     // Menu settings: Root Package First's toggle while that page is up (shown locked under Inline Packages)
     static inline tsl::elm::ToggleListItem* s_rootPackageFirstItem = nullptr;
+    // Notification settings: Compact Size's toggle while that page is up (shown locked without Switch 2 Style)
+    static inline tsl::elm::ToggleListItem* s_compactSizeItem = nullptr;
 
     void createToggleListItem(tsl::elm::List* list, const std::string& title, bool& state, const char* iniKeyStr,
                               const bool invertLogic = false, const bool useReloadMenu = false, const bool useReloadMenu2 = false, const bool isMini = true) {
@@ -1602,13 +1604,16 @@ private:
             : new tsl::elm::ToggleListItem(title, invertLogic ? !state : state, ON, OFF, isMini);
         // Shown locked (the locked circle colour) while another setting overrides them; they still
         // switch, and keep their own value: Dynamic Logo under Uniform Logo, Root Package First
-        // under Inline Packages (nothing to order then)
+        // under Inline Packages (nothing to order then), Compact Size without Switch 2 Style
         if (!strcmp(iniKeyStr, "dynamic_logo")) {
             s_dynamicLogoItem = toggleListItem;
             toggleListItem->setLockedLook(useUniformLogo);
         } else if (!strcmp(iniKeyStr, "root_package_first")) {
             s_rootPackageFirstItem = toggleListItem;
             toggleListItem->setLockedLook(useInlinePackages);
+        } else if (!strcmp(iniKeyStr, "notifications_compact_size")) {
+            s_compactSizeItem = toggleListItem;
+            toggleListItem->setLockedLook(!useSwitch2Notifications);
         }
         toggleListItem->setStateChangedListener([&state, iniKey = std::string(iniKeyStr), invertLogic, useReloadMenu, useReloadMenu2, listItem = toggleListItem, firstState = std::optional<bool>()](bool newState) mutable {
             tsl::Overlay::get()->getCurrentGui()->requestFocus(listItem, tsl::FocusDirection::None);
@@ -1654,6 +1659,8 @@ private:
                 if (s_rootPackageFirstItem) s_rootPackageFirstItem->setLockedLook(actualState);
             } else if (iniKey == "uniform_logo") {
                 if (s_dynamicLogoItem) s_dynamicLogoItem->setLockedLook(actualState);
+            } else if (iniKey == "notifications_switch_2_style") {
+                if (s_compactSizeItem) s_compactSizeItem->setLockedLook(!actualState);
             } else if (iniKey == "clean_version_labels") {
                 returnJumpItemValue = cleanVersionLabel(returnJumpItemValue);
             } else if (iniKey == "hide_overlay_versions" || iniKey == "hide_package_versions") {
@@ -2998,7 +3005,9 @@ public:
                 { &API_NOTIFICATIONS,     &useNotifications,        "notifications",                true,  0 },
                 { &API_TOGGLE_HOTKEY,     &useNotificationsHotkey,  "notifications_hotkey",         true,  0 },
                 { &SWITCH_2_STYLE,        &useSwitch2Notifications, "notifications_switch_2_style", true,  0 },
+                { &COMPACT_SIZE,          &useCompactNotifications, "notifications_compact_size",   false, 0 },
             };
+            s_compactSizeItem = nullptr;
             addHeader(list, NOTIFICATION_SETTINGS);
             addToggleRows(list, &ultrahandSection, kNotifications);
 
@@ -3006,12 +3015,15 @@ public:
             {
                 const auto maxNotifIt = ultrahandSection.find("max_notifications");   // (section loaded above)
                 const std::string maxNotifIniStr = maxNotifIt != ultrahandSection.end() ? maxNotifIt->second : std::string();
-                const int maxNotifCurrent = std::max(1, std::min(ult::stoi(maxNotifIniStr.empty() ? "8" : maxNotifIniStr), 8));
+                const int maxNotifCurrent = std::max(1, std::min(ult::stoi(maxNotifIniStr.empty() ? "8" : maxNotifIniStr),
+                                                                  tsl::NotificationPrompt::MAX_VISIBLE));
 
+                // The last one (every slot there is): as many as fit on the screen
                 const int sliderMax = tsl::NotificationPrompt::MAX_VISIBLE;
                 std::vector<std::string> notifLabels;
-                for (int i = 1; i <= sliderMax; ++i)
+                for (int i = 1; i < sliderMax; ++i)
                     notifLabels.push_back(std::to_string(i));
+                notifLabels.push_back(UNCAPPED);
                 auto* notifTrackbar = new tsl::elm::NamedStepTrackBarV2(
                     MAX_SLOTS,
                     "",
@@ -3139,12 +3151,10 @@ public:
                 { &SHOW_UNSUPPORTED, &hideUnsupported, "hide_unsupported", false, kInvert | kReloadMenu | kReloadMenu2 },
             };
             static const ToggleRow kFeatures[] = {
-            #ifndef __SWITCH2__   // (Switch 2: screenshots can't include the overlay, see vi2_backend.cpp)
                 { &OPAQUE_SCREENSHOTS, &useOpaqueScreenshots, "opaque_screenshots", true, 0 },
-            #endif
                 { &NTP_SYNC_DOWNLOADS, &useAutoNTPSync,       "auto_ntp_sync",      true, 0 },
-            // (Switch 2: HiDPI Mode (hidpi, on) and On Lock Screen (on_lock_screen, off) have no toggle
-            //  here, so they stay at their defaults; config.ini can still set them)
+            // (Switch 2: HiDPI Mode (hidpi, on) has no toggle here, so it stays at its default;
+            //  config.ini can still set it)
             };
             addHeader(list, MENU_SETTINGS);
             addToggleRows(list, &ultrahandSection, kUserGuide);
@@ -9750,7 +9760,6 @@ void initializeSettingsAndDirectories() {
     ensureDefault("opaque_screenshots",       TRUE_STR);
     #ifdef __SWITCH2__
     ensureDefault("hidpi",                    TRUE_STR);
-    ensureDefault("on_lock_screen",           FALSE_STR);
     #endif
     ensureDefault("silence_notifications",    FALSE_STR);
     ensureDefault("notifications",            TRUE_STR);

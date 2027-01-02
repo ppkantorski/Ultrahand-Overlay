@@ -60,7 +60,7 @@ include ${TOPDIR}/lib/libultrahand/ultrahand_rules.mk
 #---------------------------------------------------------------------------------
 APP_TITLE	:= Ultrahand
 APP_AUTHOR	:= ppkantorski
-APP_VERSION	:= 2.7.2
+APP_VERSION	:= 2.7.3
 TARGET		:= ovlmenu
 BUILD		:= build
 SOURCES		:= source common
