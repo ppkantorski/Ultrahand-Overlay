@@ -38,7 +38,6 @@ using namespace ult;
 
 static std::atomic<bool> abortCommand(false);
 static std::atomic<bool> commandsCancelled(false);   // the user cancelled the commands (see runPowerOffCommands)
-static std::atomic<bool> failureForced(false);       // force_failure ran, with no try: after it (see runPowerOffCommands)
 static std::atomic<bool> triggerExit(false);
 
 std::atomic<bool> exitingUltrahand{false};
@@ -4434,7 +4433,6 @@ bool interpretAndExecuteCommands(std::vector<std::vector<std::string>>&& command
                 return true;
             }
             commandSuccess.store(true, std::memory_order_release);
-            failureForced.store(false, std::memory_order_release);
             inTrySection = true;
             // Clear and continue
             cmd = {};
@@ -5206,19 +5204,18 @@ void executeIniCommands(const std::string &iniPath, const std::string &section, 
 }
 
 // The root package's own commands for a console reboot or power off (exit_package.ini [on-reboot],
-// [on-shutdown]), before the SD card goes quiet. Not for a reboot or shutdown inside them, and a
-// failure in them doesn't stop it or count as its own. False: the user cancelled them, or they
-// ended with force_failure, so the console stays on and the command fails.
+// [on-shutdown]), before the SD card goes quiet. Not for a reboot or shutdown inside them. False:
+// they failed (what shows a red X for any other commands) or the user cancelled them, so the
+// console stays on and the command fails.
 [[gnu::noinline]] static bool runPowerOffCommands(const char* section) {
     static std::atomic<bool> running{false};
     if (running.exchange(true, std::memory_order_acq_rel)) return true;
     commandsCancelled.store(false, std::memory_order_release);
-    failureForced.store(false, std::memory_order_release);
-    const bool succeeded = commandSuccess.load(std::memory_order_acquire);
+    const bool succeeded = commandSuccess.exchange(true, std::memory_order_acq_rel);   // (no such section: not a failure)
     executeIniCommands(PACKAGE_PATH + EXIT_PACKAGE_FILENAME, section);
     // (cancelled in the last one: not seen by their loop)
-    const bool cancelled = commandsCancelled.load(std::memory_order_acquire) || abortCommand.load(std::memory_order_acquire);
-    const bool stopped = cancelled || failureForced.load(std::memory_order_acquire);
+    const bool stopped = !commandSuccess.load(std::memory_order_acquire) ||
+        commandsCancelled.load(std::memory_order_acquire) || abortCommand.load(std::memory_order_acquire);
     setCommandResult(succeeded && !stopped);
     running.store(false, std::memory_order_release);
     return !stopped;
@@ -5679,7 +5676,6 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
             
         case 'f':
             if (commandName == "force_failure") {
-                failureForced.store(true, std::memory_order_release);
                 setCommandFailed();
                 return;
             } if (commandName == "flag") {
